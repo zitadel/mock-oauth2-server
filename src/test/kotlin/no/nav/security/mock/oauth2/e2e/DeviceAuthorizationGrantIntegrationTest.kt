@@ -260,6 +260,8 @@ class DeviceAuthorizationGrantIntegrationTest {
         client.post(endpoint, mapOf("scope" to "api")).error() shouldBe (401 to "invalid_client")
         client.tokenRequest(token, mapOf("grant_type" to DEVICE_CODE_GRANT, "client_id" to "tv")).error() shouldBe (400 to "invalid_request")
         verify(device, "maybe").code shouldBe 400
+        client.post(device.verificationUri, mapOf("user_code" to device.userCode)).code shouldBe 400
+        client.post(device.verificationUri, mapOf("action" to "approve")).code shouldBe 400
         verify(device.copy(userCode = "BBBB-BBBB"), "approve").code shouldBe 400
     }
 

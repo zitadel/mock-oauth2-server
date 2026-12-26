@@ -29,6 +29,7 @@ internal data class DeviceAuthorization(
     val expiresAt: Instant,
     val interval: Duration,
     val lastPolledAt: Instant? = null,
+    val lastPolledInRealTimeAt: Instant? = null,
     val decision: DeviceDecision? = null,
     val resources: List<URI> = emptyList(),
 )
@@ -39,6 +40,7 @@ internal class DeviceAuthorizationManager(
     private val pollingInterval: Duration,
     private val now: () -> Instant,
     private val limit: Int = MAX_AUTHORIZATIONS,
+    private val realTime: () -> Instant = Instant::now,
 ) {
     private val oldestFirst = LinkedHashMap<String, DeviceAuthorization>()
     private val random = SecureRandom()
@@ -129,13 +131,23 @@ internal class DeviceAuthorizationManager(
         authorization: DeviceAuthorization,
         at: Instant,
     ): Nothing {
-        val tooSoon = authorization.lastPolledAt?.let { Duration.between(it, at) < authorization.interval } ?: false
+        val realAt = realTime()
+        val tooSoon = authorization.timeSinceLastPoll(at, realAt)?.let { it < authorization.interval } ?: false
         val interval = if (tooSoon) authorization.interval + SLOW_DOWN_INCREMENT else authorization.interval
-        oldestFirst[authorization.deviceCode] = authorization.copy(interval = interval, lastPolledAt = at)
+        oldestFirst[authorization.deviceCode] = authorization.copy(interval = interval, lastPolledAt = at, lastPolledInRealTimeAt = realAt)
         if (tooSoon) {
             refuse(DeviceAuthorizationGrantError.SLOW_DOWN, "polling too often, wait ${interval.seconds} seconds between requests")
         }
         refuse(DeviceAuthorizationGrantError.AUTHORIZATION_PENDING, "the user has not yet approved the request")
+    }
+
+    // a clock fixed with systemTime never advances, so a client that waits its interval would still be told to slow down
+    private fun DeviceAuthorization.timeSinceLastPoll(
+        at: Instant,
+        realAt: Instant,
+    ): Duration? {
+        if (lastPolledAt == null) return null
+        return Duration.between(lastPolledAt, at).takeUnless { it.isZero } ?: Duration.between(lastPolledInRealTimeAt, realAt)
     }
 
     private fun refuse(

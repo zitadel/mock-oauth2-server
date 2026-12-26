@@ -13,10 +13,12 @@ import java.time.Instant
 internal class DeviceAuthorizationManagerTest {
     private var now = Instant.parse("2020-01-01T00:00:00Z")
 
+    private var realTime = now
+
     private fun manager(
         interval: Duration = Duration.ofSeconds(5),
         limit: Int = 10,
-    ) = DeviceAuthorizationManager(Duration.ofSeconds(60), interval, { now }, limit)
+    ) = DeviceAuthorizationManager(Duration.ofSeconds(60), interval, { now }, limit) { realTime }
 
     private fun DeviceAuthorizationManager.authorize() = authorize("issuer", "client", Scope())
 
@@ -46,6 +48,18 @@ internal class DeviceAuthorizationManagerTest {
         manager.awaitingDecision("issuer", oldest.userCode).shouldBeNull()
         manager.awaitingDecision("issuer", newest.userCode).shouldNotBeNull()
         manager.pollError(oldest) shouldBe "invalid_grant"
+    }
+
+    @Test
+    fun `a client that waits the interval should not slow down while the clock stands still`() {
+        val manager = manager()
+        val authorization = manager.authorize()
+
+        manager.pollError(authorization) shouldBe "authorization_pending"
+        realTime = realTime.plusSeconds(5)
+        manager.pollError(authorization) shouldBe "authorization_pending"
+        realTime = realTime.plusSeconds(4)
+        manager.pollError(authorization) shouldBe "slow_down"
     }
 
     @Test
