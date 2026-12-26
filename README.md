@@ -575,6 +575,36 @@ Bring your own:
 
 A ready to use Docker Compose setup with SSL is available at [`docker-compose-ssl.yaml`](docker-compose-ssl.yaml) in the root of this repository.
 
+### Validating client assertions
+
+By default the signature of a `private_key_jwt` client assertion is not verified. Set `clientAssertionKeys` to the public keys of your clients to have assertions validated as [RFC 7523](https://datatracker.ietf.org/doc/html/rfc7523) and [RFC 10070](https://datatracker.ietf.org/doc/html/rfc10070) require:
+
+```json
+{
+  "clientAssertionKeys": {
+    "my-client": {
+      "keys": [{ "kty": "RSA", "kid": "my-key", "n": "...", "e": "AQAB" }]
+    }
+  }
+}
+```
+
+```kotlin
+MockOAuth2Server(OAuth2Config(clientAssertionKeys = mapOf("my-client" to JWKSet(clientKey.toPublicJWK()))))
+```
+
+This applies to every request to the token and revocation endpoints that sends `client_assertion` or `client_assertion_type`. It is refused with `invalid_client` unless:
+
+- `client_assertion_type` is `urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, and no `Authorization` header or `client_secret` is sent with it
+- the JWT is signed with an RSA or EC key registered for the client (`client_secret_jwt` is not supported)
+- its `typ` header is absent, `JWT` or `client-authentication+jwt`
+- `iss` and `sub` are the `client_id`, and so is the `client_id` parameter if sent
+- `aud` is the issuer identifier, such as `http://localhost:8080/default`, and nothing else. The token endpoint URL is refused
+- `exp` is present, not passed and at most one hour ahead, and `nbf`, if present, has been reached. Both allow 60 seconds of clock skew, measured on the token provider's clock
+- its `jti`, if present, has not been used by the client at this issuer before. Used values are kept in memory until the assertion expires
+
+The Token Exchange grant keeps its own limit: `exp` must be at most 120 seconds ahead. Requests without a client assertion are handled as before. The discovery documents list `token_endpoint_auth_methods_supported` and `token_endpoint_auth_signing_alg_values_supported` when this is on.
+
 ### CORS
 
 The server automatically adds CORS headers to every response when an `Origin` header is present. No configuration is required.
@@ -683,6 +713,7 @@ When neither `JSON_CONFIG` nor `JSON_CONFIG_PATH` is set, the server looks for a
 | `pushedAuthorizationRequests` | `true` or `false`. When `true`, clients can push authorization requests to `/{issuerId}/pushed-authorization-request` ([RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)), see [Pushed authorization requests](#pushed-authorization-requests). Default `false`. |
 | `pushedAuthorizationRequestExpiry` | Seconds a `request_uri` from the pushed authorization request endpoint stays valid, measured on the token provider's clock. Default `600`. Must be positive. |
 | `requestObjectKeys` | The public keys of clients that send signed request objects ([RFC 9101](https://www.rfc-editor.org/rfc/rfc9101)), as a map from `client_id` to a JWK set, see [Signed authorization requests](#signed-authorization-requests). Empty by default, which keeps the `request` parameter unsupported. |
+| `clientAssertionKeys` | Public keys per `client_id`, as JWK sets. When set, `private_key_jwt` client assertions are fully validated, see [Validating client assertions](#validating-client-assertions). Not set by default. |
 | `httpServer`         | The HTTP server implementation to use: `NettyWrapper` (default) or `MockWebServerWrapper`, which keeps every request in memory for `takeRequest()`. Can also be a JSON object with HTTPS enabled, for either type: `{"type": "NettyWrapper", "ssl": {...}}`. In a JVM test, `OAuth2Config` defaults to `MockWebServerWrapper`. |
 | `tokenCallbacks`     | A list of [`RequestMappingTokenCallback`](src/main/kotlin/no/nav/security/mock/oauth2/token/OAuth2TokenCallback.kt) objects that define which claims to return based on request parameters.                                                                                       |
 
@@ -781,7 +812,7 @@ The mock rejects invalid requests like a real authorization server, so your test
 | Endpoint | Checks like a real server | Does not check |
 |---|---|---|
 | Authorize | request parameters, `redirect_uri` format, PKCE method, and the signature and claims of a `request` object from a client in `requestObjectKeys` | whether `client_id` and `redirect_uri` are registered |
-| Token | authorization codes, PKCE, refresh tokens, client authentication | client secrets, `client_assertion` signatures, the `assertion` and `subject_token` in the JWT Bearer and Token Exchange grants, the username and password in the password grant |
+| Token | authorization codes, PKCE, refresh tokens, client authentication | client secrets, `client_assertion` signatures (unless `clientAssertionKeys` is set), the `assertion` and `subject_token` in the JWT Bearer and Token Exchange grants, the username and password in the password grant |
 | UserInfo | the bearer token's signature, issuer and expiry | whether the access token was revoked |
 | Introspect | that the request is authenticated, and the token's signature, issuer and expiry | the client credentials, whether the access token was revoked |
 | Revoke | that the client is identified, and that a refresh token belongs to that client | client credentials; access tokens stay valid until they expire |

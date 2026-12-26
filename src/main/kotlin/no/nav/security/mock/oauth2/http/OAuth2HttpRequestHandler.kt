@@ -32,6 +32,8 @@ import no.nav.security.mock.oauth2.client.ClientAuthenticator
 import no.nav.security.mock.oauth2.client.ClientRegistrationEndpoint
 import no.nav.security.mock.oauth2.client.ClientRegistry
 import no.nav.security.mock.oauth2.client.toRegistrationEndpointUrl
+import no.nav.security.mock.oauth2.clientauth.CLIENT_ASSERTION_SIGNING_ALGORITHMS
+import no.nav.security.mock.oauth2.clientauth.ClientAssertionValidator
 import no.nav.security.mock.oauth2.debugger.DebuggerRequestHandler
 import no.nav.security.mock.oauth2.dpop.DPOP
 import no.nav.security.mock.oauth2.dpop.DPoP
@@ -149,6 +151,7 @@ class OAuth2HttpRequestHandler(
     private val loginRequestHandler = LoginRequestHandler(templateMapper, config)
     private val debuggerRequestHandler = DebuggerRequestHandler(config.httpServer)
     private val tokenCallbackQueue: BlockingQueue<OAuth2TokenCallback> = LinkedBlockingQueue()
+    private val clientAssertionValidator = config.clientAssertionKeys?.let { ClientAssertionValidator(it, config.tokenProvider::now) }
     private val refreshTokenManager =
         RefreshTokenManager(
             expiryAfterLastUse = config.refreshTokenExpiry.takeIf { it != 0L }?.let(Duration::ofSeconds),
@@ -340,7 +343,8 @@ class OAuth2HttpRequestHandler(
                         requestParameterSupported = requestObjectVerifier?.let { true },
                         requestObjectSigningAlgValuesSupported =
                             requestObjectVerifier?.let { RequestObjectVerifier.SIGNING_ALGORITHMS.map { algorithm -> algorithm.name } },
-                    ).withClientMetadata(it),
+                    ).withClientMetadata(it)
+                    .withPrivateKeyJwt(),
             )
         }
 
@@ -360,6 +364,24 @@ class OAuth2HttpRequestHandler(
             authorizationResponseIssParameterSupported =
                 true.takeIf { config.authorizationResponseIssuer || config.clientIdMetadataDocument },
         )
+    }
+
+    private fun WellKnown.withPrivateKeyJwt(): WellKnown {
+        if (clientAssertionValidator == null) return this
+        val methods = listOf(AuthMethod.CLIENT_SECRET_BASIC, AuthMethod.CLIENT_SECRET_POST, AuthMethod.PRIVATE_KEY_JWT, AuthMethod.NONE)
+        return copy(
+            tokenEndpointAuthMethodsSupported = (tokenEndpointAuthMethodsSupported.orEmpty() + methods).distinct(),
+            tokenEndpointAuthSigningAlgValuesSupported =
+                (tokenEndpointAuthSigningAlgValuesSupported.orEmpty() + CLIENT_ASSERTION_SIGNING_ALGORITHMS.map { it.name }).distinct(),
+        )
+    }
+
+    // registered and metadata document clients are held to their metadata, clientAssertionKeys covers the others
+    private fun OAuth2HttpRequest.authenticateClient(grantType: GrantType? = null) {
+        requireWellFormedBasicAuthentication()
+        if (!clientAuthenticator.authenticate(this, grantType)) {
+            clientAssertionValidator?.validate(this, url.toIssuerUrl().toString())
+        }
     }
 
     private fun Route.Builder.jwks() =
@@ -521,8 +543,8 @@ class OAuth2HttpRequestHandler(
     private fun Route.Builder.revocation(refreshTokenManager: RefreshTokenManager) =
         post(REVOKE) {
             log.debug { "handle revocation request $it" }
+            it.authenticateClient()
             val clientId = it.identifiedClientIdOrFail()
-            clientAuthenticator.authenticate(it)
             val token: RefreshToken = it.formParameters.get("token") ?: missingParameter("token")
             when (val hint = it.formParameters.get("token_type_hint")) {
                 null, "refresh_token", "access_token" -> {
@@ -560,7 +582,7 @@ class OAuth2HttpRequestHandler(
                 it.requireWellFormedBasicAuthentication()
                 val grantType = it.grantType()
                 val issuerId = it.url.issuerId()
-                clientAuthenticator.authenticate(it, grantType)
+                it.authenticateClient(grantType)
                 // verified before an enqueued callback is taken, so that a rejected proof does not consume it
                 val proofKey = dpop?.verifyTokenRequest(it)
                 val tokenCallback: OAuth2TokenCallback =

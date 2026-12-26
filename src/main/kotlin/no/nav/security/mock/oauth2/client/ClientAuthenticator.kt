@@ -26,19 +26,22 @@ import java.time.Instant
 private const val MAX_JWKS_BYTES = 64 * 1024
 private const val CLOCK_SKEW_SECONDS = 60L
 
-/** Holds token and revocation requests of a known client to the authentication method and grant types of its metadata. */
+/**
+ * Holds requests of a known client to the authentication method and grant types of its metadata.
+ * [authenticate] returns false for a client it does not know.
+ */
 internal class ClientAuthenticator(
     private val registry: ClientRegistry,
 ) {
     fun authenticate(
         request: OAuth2HttpRequest,
         grantType: GrantType? = null,
-    ) {
-        if (!registry.enabled) return
+    ): Boolean {
+        if (!registry.enabled) return false
         val authentication = ClientAuthentication.parse(request.asNimbusHTTPRequest())
         val claimedIds = listOfNotNull(authentication?.clientID?.value, request.formParameters.get("client_id")).distinct()
         val issuer = request.url.toIssuerUrl().toString()
-        val client = claimedIds.firstNotNullOfOrNull { registry.find(request.url.issuerId(), it, issuer) } ?: return
+        val client = claimedIds.firstNotNullOfOrNull { registry.find(request.url.issuerId(), it, issuer) } ?: return false
         if (claimedIds.size > 1) invalidClient("client_id does not match the client authentication")
 
         val method = authentication.methodName()
@@ -55,6 +58,7 @@ internal class ClientAuthenticator(
             val message = "the client is not registered for the grant type ${grantType.value}"
             throw OAuth2Exception(OAuth2Error.UNAUTHORIZED_CLIENT.setDescription(message), message)
         }
+        return true
     }
 
     private fun ClientAuthentication?.methodName(): String =

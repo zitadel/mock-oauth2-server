@@ -48,8 +48,11 @@ data class OAuth2Config
         val clientMetadataAllowLoopback: Boolean = false,
         val pushedAuthorizationRequests: Boolean = false,
         val pushedAuthorizationRequestExpiry: Long = DEFAULT_PUSHED_AUTHORIZATION_REQUEST_EXPIRY,
-        @JsonDeserialize(contentUsing = JWKSetDeserializer::class)
+        @JsonDeserialize(contentUsing = JwkSetDeserializer::class)
         val requestObjectKeys: Map<String, JWKSet> = emptyMap(),
+        /** Public keys per client_id. When set, `private_key_jwt` client assertions are fully validated. */
+        @JsonDeserialize(contentUsing = JwkSetDeserializer::class)
+        val clientAssertionKeys: Map<String, JWKSet>? = null,
     ) {
         init {
             require(refreshTokenExpiry >= 0) { "refreshTokenExpiry must be 0 (no expiry) or a number of seconds, was $refreshTokenExpiry" }
@@ -61,15 +64,8 @@ data class OAuth2Config
             require(pushedAuthorizationRequestExpiry > 0) {
                 "pushedAuthorizationRequestExpiry must be a positive number of seconds, was $pushedAuthorizationRequestExpiry"
             }
-        }
-
-        internal class JWKSetDeserializer : ValueDeserializer<JWKSet>() {
-            override fun deserialize(
-                p: JsonParser,
-                ctxt: DeserializationContext,
-            ): JWKSet {
-                val node: JsonNode = p.readValueAsTree()
-                return JWKSet.parse(node.toString())
+            clientAssertionKeys?.forEach { (clientId, jwkSet) ->
+                require(jwkSet.keys.isNotEmpty()) { "clientAssertionKeys must have at least one key for each client, '$clientId' has none" }
             }
         }
 
@@ -113,6 +109,13 @@ data class OAuth2Config
                     systemTime,
                 )
             }
+        }
+
+        internal class JwkSetDeserializer : ValueDeserializer<JWKSet>() {
+            override fun deserialize(
+                p: JsonParser,
+                ctxt: DeserializationContext,
+            ): JWKSet = JWKSet.parse(p.readValueAsTree<JsonNode>().toString())
         }
 
         internal class OAuth2HttpServerDeserializer : ValueDeserializer<OAuth2HttpServer>() {
