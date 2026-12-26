@@ -756,7 +756,7 @@ A `client_id` that was never registered is accepted as before. Registration need
 
 With `"clientIdMetadataDocument": true` a client can use a URL as its `client_id` without registering, as in [draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03). The server fetches the document on every authorization and token request, and applies it like a registration. Clients are public (`none`) or use `private_key_jwt`. Authorization responses of the server then carry the `iss` parameter from [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207).
 
-The URL must use `https` and resolve to a public address. To serve documents from your own machine in a test, set `"clientMetadataAllowLoopback": true`, which also allows `http` for loopback addresses.
+The URL must use `https` and resolve to a public address. The server connects only to the addresses it checked, and does not use a proxy for these fetches. To serve documents from your own machine in a test, set `"clientMetadataAllowLoopback": true`, which also allows `http` for loopback addresses.
 
 ### Server URL methods (Kotlin/Java API)
 

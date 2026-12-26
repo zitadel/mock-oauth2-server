@@ -1,18 +1,17 @@
 package no.nav.security.mock.oauth2.client
 
+import okhttp3.Dns
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
-import java.io.InputStream
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
+import java.net.Proxy
+import java.net.UnknownHostException
 import java.time.Duration
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 private val TIMEOUT = Duration.ofSeconds(5)
 
@@ -23,16 +22,20 @@ internal class UnusableDocument(
 
 /**
  * Fetches the JSON documents a client points the server to. Only https URLs on public addresses are fetched,
- * plus loopback addresses over http or https when [allowLoopback] is set. Redirects are not followed.
+ * plus loopback addresses over http or https when [allowLoopback] is set. Redirects are not followed, no proxy
+ * is used, and the connection is only made to the addresses that were checked.
  */
 internal class MetadataFetcher(
     private val allowLoopback: Boolean,
+    private val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
 ) {
     private val client by lazy {
-        HttpClient
-            .newBuilder()
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .connectTimeout(TIMEOUT)
+        OkHttpClient
+            .Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .proxy(Proxy.NO_PROXY)
+            .callTimeout(TIMEOUT)
             .build()
     }
 
@@ -40,70 +43,57 @@ internal class MetadataFetcher(
         url: String,
         maxBytes: Int,
     ): String {
-        val uri = parseUri(url) ?: throw UnusableDocument("not a valid URL: $url")
-        requireFetchable(uri)
+        val scheme = parseUri(url)?.scheme?.lowercase() ?: throw UnusableDocument("not a valid URL: $url")
+        if (scheme != "https" && !(scheme == "http" && allowLoopback)) throw UnusableDocument("the URL must use https")
+        // the host as the client that connects reads it, so that no other one is checked
+        val target = url.toHttpUrlOrNull() ?: throw UnusableDocument("not a valid URL: $url")
         val request =
-            HttpRequest
-                .newBuilder(uri)
-                .timeout(TIMEOUT)
+            Request
+                .Builder()
+                .url(target)
                 .header("Accept", "application/json")
                 .build()
-        val response =
-            client
-                .sendAsync(request, HttpResponse.BodyHandlers.ofInputStream())
-                .await()
-        return response.body().use { body -> body.closedOnTimeout { response.readJson(body, maxBytes) } }
+        return client
+            .newBuilder()
+            .dns(pinned(target.host, checkedAddresses(target)))
+            .build()
+            .newCall(request)
+            .execute()
+            .use { it.readJson(maxBytes) }
     }
 
-    private fun CompletableFuture<HttpResponse<InputStream>>.await(): HttpResponse<InputStream> =
-        try {
-            get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
-        } catch (e: ExecutionException) {
-            throw IOException(e.cause?.message ?: e.message, e)
-        } catch (e: TimeoutException) {
-            cancel(true)
-            throw IOException("timed out", e)
-        }
-
-    // the request timeout ends with the response headers, so a body that stalls is closed to unblock the read
-    private fun InputStream.closedOnTimeout(read: () -> String): String {
-        val deadline = CompletableFuture<Unit>()
-        deadline.orTimeout(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).whenComplete { _, timeout -> if (timeout != null) close() }
-        val result = runCatching(read)
-        if (!deadline.complete(Unit)) throw IOException("timed out")
-        return result.getOrThrow()
+    private fun checkedAddresses(url: HttpUrl): List<InetAddress> {
+        val addresses = resolve(url.host)
+        val allowed =
+            addresses.all { address ->
+                if (address.isLoopbackAddress) allowLoopback else url.isHttps && !address.isSpecialUse()
+            }
+        if (!allowed) throw UnusableDocument("the URL resolves to an address that may not be fetched")
+        return addresses
     }
 
-    private fun HttpResponse<InputStream>.readJson(
-        body: InputStream,
-        maxBytes: Int,
-    ): String {
-        if (statusCode() != 200) throw UnusableDocument("expected status 200, got ${statusCode()}")
+    // a second lookup could answer differently, so the connection gets the checked answer
+    private fun pinned(
+        host: String,
+        addresses: List<InetAddress>,
+    ) = object : Dns {
+        override fun lookup(hostname: String) = if (hostname == host) addresses else throw UnknownHostException(hostname)
+    }
+
+    private fun Response.readJson(maxBytes: Int): String {
+        if (code != 200) throw UnusableDocument("expected status 200, got $code")
         val mediaType =
-            headers()
-                .firstValue("Content-Type")
-                .orElse("")
+            header("Content-Type")
+                .orEmpty()
                 .substringBefore(';')
                 .trim()
                 .lowercase()
         if (mediaType != "application/json" && !(mediaType.startsWith("application/") && mediaType.endsWith("+json"))) {
             throw UnusableDocument("the document is not served as JSON")
         }
-        val bytes = body.readNBytes(maxBytes + 1)
+        val bytes = checkNotNull(body).byteStream().readNBytes(maxBytes + 1)
         if (bytes.size > maxBytes) throw UnusableDocument("the document is larger than $maxBytes bytes")
         return bytes.decodeToString()
-    }
-
-    private fun requireFetchable(uri: URI) {
-        val scheme = uri.scheme?.lowercase()
-        if (scheme != "https" && !(scheme == "http" && allowLoopback)) throw UnusableDocument("the URL must use https")
-        val host = uri.host ?: throw UnusableDocument("the URL has no host")
-        val addresses = InetAddress.getAllByName(host)
-        val allowed =
-            addresses.all { address ->
-                if (address.isLoopbackAddress) allowLoopback else scheme == "https" && !address.isSpecialUse()
-            }
-        if (!allowed) throw UnusableDocument("the URL resolves to an address that may not be fetched")
     }
 }
 

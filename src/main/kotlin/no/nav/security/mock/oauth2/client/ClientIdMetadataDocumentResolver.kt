@@ -55,6 +55,7 @@ internal class ClientIdMetadataDocumentResolver(
         }
         val metadata = knownClientMetadata(document)
         val authMethods = authMethods(metadata)
+        requireUsableSigningAlgorithm(metadata, authMethods)
 
         val declaredGrants = metadata.strings("grant_types").ifEmpty { listOf(GrantType.AUTHORIZATION_CODE.value) }
         val grantTypes = declaredGrants.filter { it in SUPPORTED_GRANT_TYPES }
