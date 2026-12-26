@@ -38,6 +38,8 @@ data class OAuth2Config
         val refreshTokenLimit: Int = DEFAULT_REFRESH_TOKEN_LIMIT,
         val authorizationCodeLimit: Int = DEFAULT_AUTHORIZATION_CODE_LIMIT,
         val authorizationResponseIssuer: Boolean = false,
+        val dpop: Boolean = false,
+        val dpopRequireNonce: Boolean = false,
     ) {
         init {
             require(refreshTokenExpiry >= 0) { "refreshTokenExpiry must be 0 (no expiry) or a number of seconds, was $refreshTokenExpiry" }
@@ -45,6 +47,7 @@ data class OAuth2Config
             require(authorizationCodeLimit >= 0) {
                 "authorizationCodeLimit must be 0 (no limit) or a positive number, was $authorizationCodeLimit"
             }
+            require(dpop || !dpopRequireNonce) { "dpopRequireNonce requires dpop to be enabled" }
         }
 
         internal class OAuth2TokenProviderDeserializer : ValueDeserializer<OAuth2TokenProvider>() {
