@@ -8,6 +8,7 @@ import com.nimbusds.oauth2.sdk.Scope
 import no.nav.security.mock.oauth2.OAuth2Config
 import no.nav.security.mock.oauth2.OAuth2Exception
 import no.nav.security.mock.oauth2.token.OAuth2TokenCallback
+import java.net.URI
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -25,6 +26,7 @@ internal data class RefreshTokenState(
     val issuedFromCode: AuthorizationCode? = null,
     val openIdRequested: Boolean = true,
     val dpopKey: String? = null,
+    val grantedResources: List<URI> = emptyList(),
 )
 
 internal class RefreshTokenManager(

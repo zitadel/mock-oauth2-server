@@ -116,16 +116,21 @@ internal class AuthorizationCodeHandler(
         authorizationRequest.verifyPkce(tokenRequest)
         val proofKey = dpop?.proofKey(request)
         if (dpop != null) authorizationRequest.verifyDpopKey(proofKey)
+        val authorizedResources = authorizationRequest.resources.orEmpty()
+        tokenRequest.requireResourcesWithin(authorizedResources)
+        // a code requested without resource is granted the resources the client names when redeeming it
+        val grantedResources = authorizedResources.ifEmpty { tokenRequest.resourcesOrEmpty() }
+        val resourceTokenRequest = request.asTokenRequestForResources(grantedResources)
 
         val scope = tokenRequest.scope?.toString()
         val nonce = oidcRequest?.nonce?.value
         val tokenCallback = enqueuedCallbackSupplier?.invoke(issuerId) ?: oAuth2TokenCallback
         val loginTokenCallbackOrDefault = issued.login?.let { LoginOAuth2TokenCallback(it, tokenCallback) } ?: tokenCallback
         val idTokenSubject =
-            oidcRequest?.let { loginTokenCallbackOrDefault.subject(tokenRequest) ?: UUID.randomUUID().toString() }
+            oidcRequest?.let { loginTokenCallbackOrDefault.subject(resourceTokenRequest) ?: UUID.randomUUID().toString() }
         val idToken =
-            idTokenSubject?.let { tokenProvider.idToken(tokenRequest, issuerUrl, loginTokenCallbackOrDefault, nonce, it, authTime) }
-        val accessToken: SignedJWT = tokenProvider.accessToken(tokenRequest, issuerUrl, loginTokenCallbackOrDefault, nonce)
+            idTokenSubject?.let { tokenProvider.idToken(resourceTokenRequest, issuerUrl, loginTokenCallbackOrDefault, nonce, it, authTime) }
+        val accessToken: SignedJWT = tokenProvider.accessToken(resourceTokenRequest, issuerUrl, loginTokenCallbackOrDefault, nonce)
         val refreshToken: RefreshToken =
             refreshTokenManager.refreshToken(
                 RefreshTokenState(
@@ -138,6 +143,7 @@ internal class AuthorizationCodeHandler(
                     openIdRequested = oidcRequest != null,
                     // only public clients get key-bound refresh tokens, RFC 9449 section 5
                     dpopKey = proofKey?.takeIf { tokenRequest.clientAuthentication == null },
+                    grantedResources = grantedResources,
                 ),
                 nonce,
             )
