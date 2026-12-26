@@ -643,6 +643,7 @@ When neither `JSON_CONFIG` nor `JSON_CONFIG_PATH` is set, the server looks for a
 | `authorizationResponseIssuer` | `true` or `false`. When `true`, authorization responses carry the `iss` parameter from [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207) and the discovery document announces it. Default `false`. |
 | `dpop`               | `true` or `false`. When `true`, the server supports [DPoP](#dpop) ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)). Default `false`. |
 | `dpopRequireNonce`   | `true` or `false`. When `true`, DPoP proofs must carry a nonce issued by the server. Needs `dpop`. Default `false`. |
+| `authzen` | Fixed rules for an [AuthZEN policy decision point](#authzen-policy-decision-point). Omit to leave its endpoints off. |
 | `httpServer`         | The HTTP server implementation to use: `NettyWrapper` (default) or `MockWebServerWrapper`, which keeps every request in memory for `takeRequest()`. Can also be a JSON object with HTTPS enabled, for either type: `{"type": "NettyWrapper", "ssl": {...}}`. In a JVM test, `OAuth2Config` defaults to `MockWebServerWrapper`. |
 | `tokenCallbacks`     | A list of [`RequestMappingTokenCallback`](src/main/kotlin/no/nav/security/mock/oauth2/token/OAuth2TokenCallback.kt) objects that define which claims to return based on request parameters.                                                                                       |
 
@@ -696,6 +697,9 @@ The first path segment in any URL is the `issuerId`. Every issuer has its own se
 | UserInfo | `GET`, `POST` | `/{issuerId}/userinfo` | [OpenID Connect Core §5.3](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo), [RFC 6750](https://datatracker.ietf.org/doc/html/rfc6750) |
 | Introspect | `POST` | `/{issuerId}/introspect` | [RFC 7662](https://datatracker.ietf.org/doc/html/rfc7662) |
 | Revoke | `POST` | `/{issuerId}/revoke` | [RFC 7009](https://datatracker.ietf.org/doc/html/rfc7009) |
+| Access evaluation (`authzen`) | `POST` | `/{issuerId}/access/v1/evaluation`, `/access/v1/evaluation` | [AuthZEN Authorization API 1.0](https://openid.net/specs/authorization-api-1_0.html) |
+| Access evaluations (`authzen`) | `POST` | `/{issuerId}/access/v1/evaluations`, `/access/v1/evaluations` | [AuthZEN Authorization API 1.0](https://openid.net/specs/authorization-api-1_0.html) |
+| Policy decision point metadata (`authzen`) | `GET` | `/.well-known/authzen-configuration`, `/.well-known/authzen-configuration/{issuerId}` | [AuthZEN Authorization API 1.0](https://openid.net/specs/authorization-api-1_0.html) |
 | End session | `GET`, `POST` | `/{issuerId}/endsession` | [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html) |
 | Debugger | `GET`, `POST` | `/{issuerId}/debugger` | see [Debugger](#debugger) |
 | Debugger callback | `GET`, `POST` | `/{issuerId}/debugger/callback` | see [Debugger](#debugger) |
@@ -741,6 +745,35 @@ The mock rejects invalid requests like a real authorization server, so your test
 | End session | — | whether `post_logout_redirect_uri` is registered, `id_token_hint` |
 
 Validate the `assertion` and `subject_token` in your own application: a real server must check their signature, `exp` and `aud` ([RFC 7523 §3](https://datatracker.ietf.org/doc/html/rfc7523#section-3), [RFC 8693 §2.1](https://datatracker.ietf.org/doc/html/rfc8693#section-2.1)), but the mock accepts a token from any issuer, or an expired one.
+
+### AuthZEN policy decision point
+
+With `authzen` set, the server answers [AuthZEN](https://openid.net/specs/authorization-api-1_0.html) access evaluation requests from fixed rules, so you can test how your application handles permits and denies.
+
+```json
+{
+  "authzen": {
+    "rules": [
+      {
+        "subject": { "type": "user", "id": "alice" },
+        "action": { "name": "can_read|can_list" },
+        "resource": { "type": "document" },
+        "decision": true
+      },
+      {
+        "resource": { "type": "document", "id": "secret" },
+        "decision": false,
+        "responseContext": { "reason": "classified" }
+      }
+    ],
+    "defaultDecision": false
+  }
+}
+```
+
+The first matching rule decides, and `defaultDecision` (default `false`) applies when none does. A rule matches when everything it lists in `subject`, `action`, `resource` and `context` is present in the request, `properties` included. Text matches exactly, as `*` or as a regular expression, and other values must be equal. `responseContext` is returned as the decision's `context`.
+
+The rules are the same for every issuer. The endpoints require no authentication, and the search APIs are not implemented. Following the specification, the metadata of the issuer `default` is at `/.well-known/authzen-configuration/default`, not below `/default`.
 
 ### Server URL methods (Kotlin/Java API)
 
