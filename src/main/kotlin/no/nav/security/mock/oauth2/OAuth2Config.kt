@@ -37,6 +37,9 @@ data class OAuth2Config
         val refreshTokenExpiry: Long = DEFAULT_REFRESH_TOKEN_EXPIRY,
         val refreshTokenLimit: Int = DEFAULT_REFRESH_TOKEN_LIMIT,
         val authorizationCodeLimit: Int = DEFAULT_AUTHORIZATION_CODE_LIMIT,
+        val dynamicClientRegistration: Boolean = false,
+        val clientIdMetadataDocument: Boolean = false,
+        val clientMetadataAllowLoopback: Boolean = false,
     ) {
         init {
             require(refreshTokenExpiry >= 0) { "refreshTokenExpiry must be 0 (no expiry) or a number of seconds, was $refreshTokenExpiry" }

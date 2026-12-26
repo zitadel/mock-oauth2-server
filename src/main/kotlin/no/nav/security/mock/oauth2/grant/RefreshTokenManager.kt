@@ -73,6 +73,15 @@ internal class RefreshTokenManager(
         }
     }
 
+    fun revokeClient(
+        clientId: String,
+        issuerId: String,
+    ) {
+        synchronized(leastRecentlyUsedFirst) {
+            leastRecentlyUsedFirst.values.removeIf { it.clientId == clientId && it.tokenCallback.issuerId() == issuerId }
+        }
+    }
+
     fun rotate(refreshToken: RefreshToken): RefreshToken =
         synchronized(leastRecentlyUsedFirst) {
             val state =

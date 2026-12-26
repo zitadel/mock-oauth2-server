@@ -79,6 +79,21 @@ data class WellKnown(
     val codeChallengeMethodsSupported: List<String> = listOf("plain", "S256"),
     @JsonProperty("request_uri_parameter_supported")
     val requestUriParameterSupported: Boolean = false,
+    @JsonProperty("registration_endpoint")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val registrationEndpoint: String? = null,
+    @JsonProperty("token_endpoint_auth_methods_supported")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val tokenEndpointAuthMethodsSupported: List<String>? = null,
+    @JsonProperty("token_endpoint_auth_signing_alg_values_supported")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val tokenEndpointAuthSigningAlgValuesSupported: List<String>? = null,
+    @JsonProperty("client_id_metadata_document_supported")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val clientIdMetadataDocumentSupported: Boolean? = null,
+    @JsonProperty("authorization_response_iss_parameter_supported")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val authorizationResponseIssParameterSupported: Boolean? = null,
     @JsonProperty("scopes_supported")
     val scopesSupported: List<String> = listOf("openid"),
     @JsonProperty("claims_supported")
@@ -191,6 +206,7 @@ fun authenticationSuccess(authenticationSuccessResponse: AuthenticationSuccessRe
                         authenticationSuccessResponse.redirectionURI.toString(),
                         authenticationSuccessResponse.authorizationCode.value,
                         authenticationSuccessResponse.state?.value,
+                        authenticationSuccessResponse.issuer?.value,
                     ),
             ).withNoStore()
         }

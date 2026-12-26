@@ -91,6 +91,13 @@ interface Route : RequestHandler {
             addRoute(path, "PUT", requestHandler)
         }
 
+        fun delete(
+            path: String,
+            requestHandler: RequestHandler,
+        ) = apply {
+            addRoute(path, "DELETE", requestHandler)
+        }
+
         fun exceptionHandler(exceptionHandler: ExceptionHandler) =
             apply {
                 this.exceptionHandler = exceptionHandler
