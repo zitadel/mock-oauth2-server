@@ -1,6 +1,7 @@
 package no.nav.security.mock.oauth2.authzen
 
 import com.fasterxml.jackson.annotation.JsonInclude
+import java.math.BigDecimal
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
 internal data class Decision(
@@ -17,19 +18,17 @@ internal class AuthZenPolicy(
     }
 
     private fun AuthZenRule.matches(request: Map<*, *>): Boolean =
-        matches(subject, request["subject"]) &&
-            matches(action, request["action"]) &&
-            matches(resource, request["resource"]) &&
-            matches(context, request["context"])
+        listOf("subject" to subject, "action" to action, "resource" to resource, "context" to context)
+            .all { (name, expected) -> expected == null || matches(expected, request[name]) }
 
     private fun matches(
         expected: Any?,
         actual: Any?,
     ): Boolean =
         when (expected) {
-            null -> true
-            is Map<*, *> -> actual is Map<*, *> && expected.all { (name, value) -> matches(value, actual[name]) }
+            is Map<*, *> -> actual is Map<*, *> && expected.all { (name, value) -> name in actual && matches(value, actual[name]) }
             is String -> actual is String && matchesText(expected, actual)
+            is Number -> actual is Number && BigDecimal(expected.toString()).compareTo(BigDecimal(actual.toString())) == 0
             else -> expected == actual
         }
 

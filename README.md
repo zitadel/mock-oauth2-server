@@ -945,7 +945,7 @@ With `authzen` set, the server answers [AuthZEN](https://openid.net/specs/author
 
 The first matching rule decides, and `defaultDecision` (default `false`) applies when none does. A rule matches when everything it lists in `subject`, `action`, `resource` and `context` is present in the request, `properties` included. Text matches exactly, as `*` or as a regular expression, and other values must be equal. `responseContext` is returned as the decision's `context`.
 
-The rules are the same for every issuer. The endpoints require no authentication, and the search APIs are not implemented. Following the specification, the metadata of the issuer `default` is at `/.well-known/authzen-configuration/default`, not below `/default`.
+The rules are the same for every issuer. An invalid entry in `evaluations` is denied with the reason in `context.error`; a request that is invalid as a whole gets `400`. The endpoints require no authentication, and the search APIs are not implemented. Following the specification, the metadata of the issuer `default` is at `/.well-known/authzen-configuration/default`, not below `/default`.
 
 ### Client registration
 

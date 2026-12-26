@@ -155,12 +155,32 @@ class AuthZenIntegrationTest {
         strings = [
             """{"evaluations":{}}""",
             """{"evaluations":[1]}""",
-            """{"evaluations":[{}]}""",
         ],
     )
     fun `an invalid evaluations request should be a bad request`(body: String) {
         withMockOAuth2Server(config) {
             evaluate(body, "evaluations").code shouldBe 400
+        }
+    }
+
+    @Test
+    fun `an invalid evaluation should be denied with its error without failing the others`() {
+        withMockOAuth2Server(config) {
+            val response = evaluate("""{$ALICE,$READ,"evaluations":[{},{${document("1")}}]}""", "evaluations")
+
+            response.code shouldBe 200
+            response.parse<Map<String, Any>>() shouldBe
+                mapOf(
+                    "evaluations" to
+                        listOf(
+                            mapOf(
+                                "decision" to false,
+                                "context" to
+                                    mapOf("error" to mapOf("status" to 400, "message" to "evaluations[0].resource is required and must be an object")),
+                            ),
+                            mapOf("decision" to true),
+                        ),
+                )
         }
     }
 
@@ -199,6 +219,21 @@ class AuthZenIntegrationTest {
                     .build()
 
             client.newCall(request).execute().parse<Map<String, Any>>() shouldBe mapOf("decision" to true)
+        }
+    }
+
+    @Test
+    fun `the request id should not be echoed when authzen is off`() {
+        withMockOAuth2Server {
+            val preflight =
+                Request
+                    .Builder()
+                    .url(url("/default/access/v1/evaluation"))
+                    .method("OPTIONS", null)
+                    .header("X-Request-ID", "abc")
+                    .build()
+
+            client.newCall(preflight).execute().headers["X-Request-ID"] shouldBe null
         }
     }
 
