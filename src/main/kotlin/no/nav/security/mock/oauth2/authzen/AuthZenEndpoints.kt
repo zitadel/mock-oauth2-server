@@ -111,19 +111,26 @@ private fun AuthZenPolicy.evaluateAll(body: Map<*, *>): Any {
 
     val stopOn = body.stopOnDecision()
     val defaults = body.filterKeys { it in requestFields }
-    val requests =
-        evaluations.mapIndexed { index, item ->
-            val evaluation = item as? Map<*, *> ?: badRequest("evaluations[$index] must be an object")
-            (defaults + evaluation).requireEvaluation("evaluations[$index].")
-        }
+    val requests = evaluations.mapIndexed { index, item -> item as? Map<*, *> ?: badRequest("evaluations[$index] must be an object") }
     val decisions = mutableListOf<Decision>()
-    for (request in requests) {
-        val decision = evaluate(request)
+    for ((index, request) in requests.withIndex()) {
+        val decision = evaluateItem(defaults + request, "evaluations[$index].")
         decisions.add(decision)
         if (decision.decision == stopOn) break
     }
     return mapOf("evaluations" to decisions)
 }
+
+// section 7.2.1: an error in one evaluation denies that one and is reported in its context, not at the transport level
+private fun AuthZenPolicy.evaluateItem(
+    request: Map<*, *>,
+    prefix: String,
+): Decision =
+    try {
+        evaluate(request.requireEvaluation(prefix))
+    } catch (e: BadRequest) {
+        Decision(false, mapOf("error" to mapOf("status" to 400, "message" to e.message.orEmpty())))
+    }
 
 /** The decision that ends the evaluation of the remaining requests, if any. */
 private fun Map<*, *>.stopOnDecision(): Boolean? {

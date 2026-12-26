@@ -230,7 +230,8 @@ class OAuth2HttpRequestHandler(
     val authorizationServer: Route =
         routes {
             exceptionHandler(exceptionHandler)
-            interceptors(CorsInterceptor(), AuthZenRequestIdInterceptor())
+            interceptors(CorsInterceptor())
+            if (config.authzen != null) interceptors(AuthZenRequestIdInterceptor())
             wellKnown()
             jwks()
             authorization()
