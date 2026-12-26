@@ -33,6 +33,26 @@ internal class MetadataFetcherTest {
         runCatching { server.shutdown() }
     }
 
+    @Test
+    fun `the connection should go to the addresses that were checked`() {
+        val server =
+            MockWebServer().apply {
+                enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("{}"))
+                start()
+            }
+        var lookups = 0
+        // the name has no DNS record, and a second lookup would answer with an address that may not be fetched
+        val fetcher =
+            MetadataFetcher(allowLoopback = true) {
+                listOf(InetAddress.getByName(if (lookups++ == 0) "127.0.0.1" else "10.0.0.1"))
+            }
+
+        fetcher.fetch("http://client.invalid:${server.port}/client.json", 1024) shouldBe "{}"
+
+        lookups shouldBe 1
+        server.shutdown()
+    }
+
     @ParameterizedTest
     @CsvSource(
         "127.0.0.1, true",

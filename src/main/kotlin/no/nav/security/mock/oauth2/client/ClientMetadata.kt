@@ -114,6 +114,19 @@ private fun Map<String, Any>.requireValidKeys() {
     if (signingAlgorithm == "none") invalidClientMetadata("token_endpoint_auth_signing_alg must not be none")
 }
 
+/** A declared `token_endpoint_auth_signing_alg` must fit one of the [authMethods] that sign a client assertion. */
+internal fun requireUsableSigningAlgorithm(
+    metadata: Map<String, Any>,
+    authMethods: Set<String>,
+) {
+    val signing = authMethods.filter { it == AuthMethod.PRIVATE_KEY_JWT || it == AuthMethod.CLIENT_SECRET_JWT }
+    val usable = signing.flatMap { if (it == AuthMethod.PRIVATE_KEY_JWT) CLIENT_ASSERTION_ALGORITHMS else SECRET_ASSERTION_ALGORITHMS }
+    val signingAlgorithm = metadata["token_endpoint_auth_signing_alg"] ?: return
+    if (signing.isNotEmpty() && signingAlgorithm !in usable) {
+        invalidClientMetadata("token_endpoint_auth_signing_alg cannot be used with ${signing.joinToString(" or ")}")
+    }
+}
+
 /** Applies the RFC 7591 and OpenID Connect Dynamic Client Registration rules and defaults to a registration request. */
 internal fun registrationMetadata(
     input: Map<String, Any?>,
@@ -144,16 +157,7 @@ internal fun registrationMetadata(
         invalidClientMetadata("private_key_jwt requires jwks or jwks_uri")
     }
 
-    val signingAlgorithms =
-        when (authMethod) {
-            AuthMethod.PRIVATE_KEY_JWT -> CLIENT_ASSERTION_ALGORITHMS
-            AuthMethod.CLIENT_SECRET_JWT -> SECRET_ASSERTION_ALGORITHMS
-            else -> null
-        }
-    val signingAlgorithm = metadata["token_endpoint_auth_signing_alg"]
-    if (signingAlgorithm != null && signingAlgorithms != null && signingAlgorithm !in signingAlgorithms) {
-        invalidClientMetadata("token_endpoint_auth_signing_alg cannot be used with $authMethod")
-    }
+    requireUsableSigningAlgorithm(metadata, setOf(authMethod))
 
     val applicationType = metadata.getOrPut("application_type") { "web" } as String
     if (applicationType !in setOf("web", "native")) invalidClientMetadata("application_type must be web or native")

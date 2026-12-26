@@ -161,6 +161,7 @@ class ClientIdMetadataDocumentIntegrationTest {
             """{"grant_types":["implicit"]}""",
             """{"response_types":["token"]}""",
             """{"jwks":{"keys":[{"kty":"oct","k":"c2VjcmV0"}]}}""",
+            """{"token_endpoint_auth_method":"private_key_jwt","jwks_uri":"https://app.example.com/jwks","token_endpoint_auth_signing_alg":"HS256"}""",
         ],
     )
     fun `an invalid document should be rejected`(overrides: String) {
