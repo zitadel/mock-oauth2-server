@@ -32,6 +32,7 @@ import no.nav.security.mock.oauth2.token.DefaultOAuth2TokenCallback
 import no.nav.security.mock.oauth2.withMockOAuth2Server
 import okhttp3.FormBody
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.Response
 import org.junit.jupiter.api.Test
@@ -108,6 +109,7 @@ class IdentityAssertionGrantIntegrationTest {
             listOf(
                 "invalid_client" to exchange(secret = null),
                 "invalid_request" to exchange("subject_token" to "garbage"),
+                "invalid_request" to exchange("subject_token" to idTokenWithoutSubject()),
                 "invalid_request" to exchange("subject_token" to accessToken),
                 "invalid_request" to exchange("subject_token" to idToken(issuer = "other")),
                 "invalid_request" to exchange("subject_token" to idToken(audience = "other-client")),
@@ -115,7 +117,24 @@ class IdentityAssertionGrantIntegrationTest {
                 "invalid_request" to exchange("authorization_details" to "[]"),
                 "invalid_request" to exchange("audience" to ""),
                 "invalid_target" to exchange("resource" to "not-absolute"),
+                "invalid_target" to exchange("resource" to "https://api.example/#fragment"),
             ).forEach { (error, response) -> response.shouldFailWith(error) }
+        }
+    }
+
+    @Test
+    fun `the exchange refuses a request without a subject token`() {
+        withMockOAuth2Server(config) {
+            postExchange("audience" to issuerUrl("api").toString(), subjectToken = null).shouldFailWith("invalid_request")
+        }
+    }
+
+    @Test
+    fun `the exchange refuses an access token of this server as subject token`() {
+        withMockOAuth2Server(config) {
+            val accessToken = tokenProviderToken("JWT")
+
+            exchange("subject_token" to accessToken).shouldFailWith("invalid_request")
         }
     }
 
@@ -138,12 +157,7 @@ class IdentityAssertionGrantIntegrationTest {
     @Test
     fun `the exchange refuses an expired ID token and an ID-JAG as subject token`() {
         withMockOAuth2Server(config) {
-            val expired =
-                issueToken(
-                    issuerId = "idp",
-                    clientId = "my-client",
-                    tokenCallback = DefaultOAuth2TokenCallback(issuerId = "idp", audience = listOf("my-client"), expiry = -120),
-                ).serialize()
+            val expired = idToken(expiry = -120)
             val idJag = exchange().toTokenResponse().accessToken!!.serialize()
 
             exchange("subject_token" to expired).shouldFailWith("invalid_request")
@@ -154,8 +168,9 @@ class IdentityAssertionGrantIntegrationTest {
     @Test
     fun `a token callback maps the client_id to the one the resource authorization server knows`() {
         withMockOAuth2Server(config) {
+            val subjectToken = idToken()
             enqueueCallback(DefaultOAuth2TokenCallback(issuerId = "idp", claims = mapOf("client_id" to "mapped-client")))
-            val idJag = exchange().toTokenResponse().accessToken!!
+            val idJag = exchange("subject_token" to subjectToken).toTokenResponse().accessToken!!
 
             idJag.claims["client_id"] shouldBe "mapped-client"
             redeem(idJag.serialize()).shouldFailWith("invalid_grant")
@@ -185,6 +200,11 @@ class IdentityAssertionGrantIntegrationTest {
                 "another client" to idJag { claim("client_id", "other-client") },
                 "expired" to idJag { expirationTime(Date.from(Instant.now().minusSeconds(120))) },
                 "no jti" to idJag { jwtID(null) },
+                "no issuer" to idJag { issuer(null) },
+                "no subject" to idJag { subject(null) },
+                "no issue time" to idJag { issueTime(null) },
+                "no expiry" to idJag { expirationTime(null) },
+                "scope is not a string" to idJag { claim("scope", listOf("chat.read")) },
                 "bound to a key" to idJag { claim("cnf", mapOf("jkt" to "thumbprint")) },
                 "bad resource" to idJag { claim("resource", "relative") },
                 "authorization details" to idJag { claim("authorization_details", listOf(mapOf("type" to "payment"))) },
@@ -206,7 +226,12 @@ class IdentityAssertionGrantIntegrationTest {
             exchange.tokenType shouldBe "Bearer"
             exchange.issuedTokenType shouldBe "urn:ietf:params:oauth:token-type:access_token"
             redeem(idJag { audience("anything") }, "scope" to "admin").code shouldBe 200
-            client.get(wellKnownUrl("api")).parse<Map<String, Any>>()["authorization_grant_profiles_supported"] shouldBe null
+            val metadata = client.get(wellKnownUrl("api")).parse<Map<String, Any>>()
+            listOf(
+                "grant_types_supported",
+                "identity_chaining_requested_token_types_supported",
+                "authorization_grant_profiles_supported",
+            ).forEach { metadata.containsKey(it) shouldBe false }
         }
     }
 
@@ -246,6 +271,33 @@ class IdentityAssertionGrantIntegrationTest {
         }
     }
 
+    @Test
+    fun `an ID token from the device flow with a DPoP proof can be exchanged for an ID-JAG`() {
+        withMockOAuth2Server(OAuth2Config(dpop = true, deviceAuthorizationGrant = true, identityAssertionGrant = IdentityAssertionGrantConfig())) {
+            val device =
+                client
+                    .tokenRequest(url("/idp/device_authorization"), mapOf("client_id" to "my-client", "scope" to "openid"))
+                    .parse<Map<String, Any>>()
+            client.get((device["verification_uri_complete"] as String).toHttpUrl()).close()
+            val url = tokenEndpointUrl("idp")
+            val idToken =
+                client
+                    .tokenRequest(
+                        url,
+                        Headers.headersOf("DPoP", dpopProof(dpopKey(), url)),
+                        mapOf(
+                            "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
+                            "device_code" to device["device_code"] as String,
+                            "client_id" to "my-client",
+                        ),
+                    ).toTokenResponse()
+                    .idToken!!
+                    .serialize()
+
+            exchange("subject_token" to idToken).code shouldBe 200
+        }
+    }
+
     private fun Response.shouldFailWith(error: String) {
         code shouldNotBe 200
         parse<Map<String, String>>()["error"] shouldBe error
@@ -254,17 +306,32 @@ class IdentityAssertionGrantIntegrationTest {
     private fun MockOAuth2Server.idToken(
         issuer: String = "idp",
         audience: String = "my-client",
-    ) = issueToken(
-        issuerId = issuer,
-        clientId = audience,
-        tokenCallback =
+        expiry: Long = 3600,
+    ): String {
+        enqueueCallback(
             DefaultOAuth2TokenCallback(
                 issuerId = issuer,
                 subject = "alice",
-                audience = listOf(audience),
                 claims = mapOf("email" to "alice@example.com"),
+                expiry = expiry,
             ),
-    ).serialize()
+        )
+        return client
+            .tokenRequest(
+                url = tokenEndpointUrl(issuer),
+                parameters =
+                    mapOf(
+                        "grant_type" to GrantType.PASSWORD.value,
+                        "username" to "alice",
+                        "password" to "secret",
+                        "scope" to "openid",
+                        "client_id" to audience,
+                        "client_secret" to "secret",
+                    ),
+            ).toTokenResponse()
+            .idToken!!
+            .serialize()
+    }
 
     private fun MockOAuth2Server.tokenProviderToken(type: String) =
         issueToken(
@@ -284,7 +351,7 @@ class IdentityAssertionGrantIntegrationTest {
                     "grant_type" to GrantType.TOKEN_EXCHANGE.value,
                     "requested_token_type" to ID_JAG,
                     "subject_token_type" to ID_TOKEN,
-                    "subject_token" to idToken(),
+                    "subject_token" to (overrides.toMap()["subject_token"] ?: idToken()),
                     "audience" to issuerUrl("api").toString(),
                     "resource" to RESOURCE,
                     "scope" to "chat.read chat.history",
@@ -292,14 +359,22 @@ class IdentityAssertionGrantIntegrationTest {
                 ) + listOfNotNull(secret?.let { "client_secret" to it }) + overrides,
         )
 
-    private fun MockOAuth2Server.postExchange(vararg repeatable: Pair<String, String>): Response {
+    private fun MockOAuth2Server.idTokenWithoutSubject() =
+        config.tokenProvider
+            .jwt(mapOf("iss" to issuerUrl("idp").toString(), "aud" to "my-client"), issuerId = "idp")
+            .serialize()
+
+    private fun MockOAuth2Server.postExchange(
+        vararg repeatable: Pair<String, String>,
+        subjectToken: String? = idToken(),
+    ): Response {
         val form =
             FormBody
                 .Builder()
                 .add("grant_type", GrantType.TOKEN_EXCHANGE.value)
                 .add("requested_token_type", ID_JAG)
                 .add("subject_token_type", ID_TOKEN)
-                .add("subject_token", idToken())
+                .apply { subjectToken?.let { add("subject_token", it) } }
                 .add("client_id", "my-client")
                 .add("client_secret", "secret")
                 .apply { repeatable.forEach { add(it.first, it.second) } }
