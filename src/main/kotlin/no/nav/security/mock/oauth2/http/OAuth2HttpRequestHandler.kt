@@ -35,7 +35,6 @@ import no.nav.security.mock.oauth2.client.ClientRegistrationEndpoint
 import no.nav.security.mock.oauth2.client.ClientRegistry
 import no.nav.security.mock.oauth2.client.SECRET_ASSERTION_ALGORITHMS
 import no.nav.security.mock.oauth2.client.toRegistrationEndpointUrl
-import no.nav.security.mock.oauth2.clientauth.CLIENT_ASSERTION_SIGNING_ALGORITHMS
 import no.nav.security.mock.oauth2.clientauth.ClientAssertionValidator
 import no.nav.security.mock.oauth2.debugger.DebuggerRequestHandler
 import no.nav.security.mock.oauth2.device.deviceAuthorization
@@ -420,7 +419,7 @@ class OAuth2HttpRequestHandler(
         return copy(
             tokenEndpointAuthMethodsSupported = (tokenEndpointAuthMethodsSupported.orEmpty() + methods).distinct(),
             tokenEndpointAuthSigningAlgValuesSupported =
-                (tokenEndpointAuthSigningAlgValuesSupported.orEmpty() + CLIENT_ASSERTION_SIGNING_ALGORITHMS.map { it.name }).distinct(),
+                (tokenEndpointAuthSigningAlgValuesSupported.orEmpty() + CLIENT_ASSERTION_ALGORITHMS).distinct(),
         )
     }
 
@@ -498,9 +497,11 @@ class OAuth2HttpRequestHandler(
             if (config.pushedAuthorizationRequests) {
                 post(PUSHED_AUTHORIZATION_REQUEST) {
                     log.debug { "handle pushed authorization request on url=${it.url}" }
+                    // verified first, so that a nonce challenge does not use up the jti of a client assertion
+                    val proofKey = dpop?.verifyTokenRequest(it)
                     it.authenticateClient()
                     val clientId = it.identifiedClientIdOrFail()
-                    val pushed = it.pushedParameters(clientId, proofKey = dpop?.verifyTokenRequest(it))
+                    val pushed = it.pushedParameters(clientId, proofKey)
                     val requestUri = pushedAuthorizationRequestStore.push(pushed, clientId, it.url.issuerId())
                     json(PushedAuthorizationResponse(requestUri, pushedAuthorizationRequestStore.lifetime.seconds))
                         .copy(status = 201)
@@ -667,9 +668,10 @@ class OAuth2HttpRequestHandler(
                 it.requireWellFormedBasicAuthentication()
                 val grantType = it.grantType()
                 val issuerId = it.url.issuerId()
-                it.authenticateClient(grantType)
-                // verified before an enqueued callback is taken, so that a rejected proof does not consume it
+                // verified before the client, so that a nonce challenge does not use up the jti of its assertion,
+                // and before an enqueued callback is taken, so that a rejected proof does not consume it
                 val proofKey = dpop?.verifyTokenRequest(it)
+                it.authenticateClient(grantType)
                 val tokenCallback: OAuth2TokenCallback =
                     if (grantType in grantsThatTakeEnqueuedCallbackAfterValidation) {
                         configuredTokenCallbackOrDefault(issuerId)

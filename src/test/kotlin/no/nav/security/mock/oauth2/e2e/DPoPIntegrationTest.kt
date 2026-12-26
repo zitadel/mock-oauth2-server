@@ -1,20 +1,24 @@
 package no.nav.security.mock.oauth2.e2e
 
 import com.nimbusds.jose.jwk.ECKey
+import com.nimbusds.jose.jwk.JWKSet
 import io.kotest.assertions.asClue
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import no.nav.security.mock.oauth2.MockOAuth2Server
 import no.nav.security.mock.oauth2.OAuth2Config
+import no.nav.security.mock.oauth2.testutils.ClientAssertionType
 import no.nav.security.mock.oauth2.testutils.ParsedTokenResponse
 import no.nav.security.mock.oauth2.testutils.authenticationRequest
 import no.nav.security.mock.oauth2.testutils.authorizationCode
 import no.nav.security.mock.oauth2.testutils.basicAuthHeaders
 import no.nav.security.mock.oauth2.testutils.claims
 import no.nav.security.mock.oauth2.testutils.client
+import no.nav.security.mock.oauth2.testutils.clientAssertion
 import no.nav.security.mock.oauth2.testutils.dpopKey
 import no.nav.security.mock.oauth2.testutils.dpopProof
+import no.nav.security.mock.oauth2.testutils.generateRsaKey
 import no.nav.security.mock.oauth2.testutils.get
 import no.nav.security.mock.oauth2.testutils.parse
 import no.nav.security.mock.oauth2.testutils.thumbprint
@@ -171,6 +175,34 @@ class DPoPIntegrationTest {
             userInfoChallenge.code shouldBe 401
             userInfoChallenge.header("WWW-Authenticate").orEmpty() shouldContain "DPoP error=\"use_dpop_nonce\""
             userInfo("DPoP $token", key, token, userInfoChallenge.header("DPoP-Nonce")).code shouldBe 200
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["token", "pushed-authorization-request"])
+    fun `a nonce challenge should not use up the jti of the client assertion`(endpoint: String) {
+        val clientKey = generateRsaKey()
+        val keys = mapOf("client1" to JWKSet(clientKey.toPublicJWK()))
+        val strict = config.copy(dpopRequireNonce = true, clientAssertionKeys = keys, pushedAuthorizationRequests = true)
+        withMockOAuth2Server(config = strict) {
+            val url = url("/$issuerId/$endpoint")
+            val assertion = clientAssertion("client1", issuerUrl(issuerId).toString(), clientKey).serialize()
+            val parameters =
+                mapOf(
+                    "grant_type" to "client_credentials",
+                    "client_id" to "client1",
+                    "client_assertion_type" to ClientAssertionType.JWT_BEARER,
+                    "client_assertion" to assertion,
+                    "response_type" to "code",
+                    "redirect_uri" to "http://localhost/callback",
+                    "scope" to "openid",
+                ).filterKeys { endpoint != "token" || it !in setOf("response_type", "redirect_uri") }
+
+            val challenge = client.tokenRequest(url, proofHeaders(key, url), parameters)
+            challenge.body.string() shouldContain "use_dpop_nonce"
+            val response = client.tokenRequest(url, proofHeaders(key, url, challenge.header("DPoP-Nonce")), parameters)
+
+            response.isSuccessful shouldBe true
         }
     }
 

@@ -5,6 +5,7 @@ import com.nimbusds.jose.jwk.JWKSet
 import com.nimbusds.oauth2.sdk.ErrorObject
 import com.nimbusds.oauth2.sdk.GrantType
 import no.nav.security.mock.oauth2.OAuth2Exception
+import no.nav.security.mock.oauth2.clientauth.CLIENT_ASSERTION_SIGNING_ALGORITHMS
 import no.nav.security.mock.oauth2.http.objectMapper
 import java.net.URI
 
@@ -21,7 +22,7 @@ internal val SUPPORTED_GRANT_TYPES: Set<String> =
 internal fun supportedGrantTypes(deviceAuthorizationGrant: Boolean): Set<String> =
     if (deviceAuthorizationGrant) SUPPORTED_GRANT_TYPES + GrantType.DEVICE_CODE.value else SUPPORTED_GRANT_TYPES
 
-internal val CLIENT_ASSERTION_ALGORITHMS = listOf("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512")
+internal val CLIENT_ASSERTION_ALGORITHMS = CLIENT_ASSERTION_SIGNING_ALGORITHMS.map { it.name }
 internal val SECRET_ASSERTION_ALGORITHMS = listOf("HS256", "HS384", "HS512")
 
 private val stringFields =
