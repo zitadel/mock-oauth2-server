@@ -223,6 +223,18 @@ class ClientRegistrationIntegrationTest {
     }
 
     @Test
+    fun `a registered client without the device_code grant should not get a device code`() {
+        withMockOAuth2Server(OAuth2Config(dynamicClientRegistration = true, deviceAuthorizationGrant = true)) {
+            val registration = registered()
+
+            val response = client.tokenRequest(url("/default/device_authorization"), basic(registration), mapOf("scope" to "api"))
+
+            response.code shouldBe 400
+            response.parse<Map<String, Any>>()["error"] shouldBe "unauthorized_client"
+        }
+    }
+
+    @Test
     fun `the device_code grant should not be registrable unless enabled`() {
         withMockOAuth2Server(config) {
             register(mapOf("grant_types" to listOf(DEVICE_CODE_GRANT))).parse<Map<String, Any>>()["error"] shouldBe "invalid_client_metadata"

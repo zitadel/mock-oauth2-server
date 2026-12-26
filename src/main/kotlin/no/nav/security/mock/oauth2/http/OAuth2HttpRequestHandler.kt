@@ -338,7 +338,7 @@ class OAuth2HttpRequestHandler(
             pushedAuthorizationRequest()
             if (config.deviceAuthorizationGrant) {
                 deviceAuthorization(config, deviceAuthorizationManager) {
-                    it.authenticateClient()
+                    it.authenticateClient(DEVICE_CODE)
                     it.identifiedClientIdOrFail()
                 }
             }
