@@ -63,6 +63,9 @@ import no.nav.security.mock.oauth2.extensions.urlDecode
 import no.nav.security.mock.oauth2.grant.AuthorizationCodeHandler
 import no.nav.security.mock.oauth2.grant.ClientCredentialsGrantHandler
 import no.nav.security.mock.oauth2.grant.GrantHandler
+import no.nav.security.mock.oauth2.grant.ID_JAG_GRANT_PROFILE
+import no.nav.security.mock.oauth2.grant.ID_JAG_TOKEN_TYPE
+import no.nav.security.mock.oauth2.grant.IdentityAssertionGrant
 import no.nav.security.mock.oauth2.grant.JwtBearerGrantHandler
 import no.nav.security.mock.oauth2.grant.PasswordGrantHandler
 import no.nav.security.mock.oauth2.grant.RefreshToken
@@ -171,6 +174,8 @@ class OAuth2HttpRequestHandler(
             .takeIf { it.isNotEmpty() }
             ?.let { RequestObjectVerifier(it, config.tokenProvider::now) }
 
+    private val identityAssertionGrant = config.identityAssertionGrant?.let { IdentityAssertionGrant(it, config.tokenProvider) }
+
     private val grantHandlers: Map<GrantType, GrantHandler> =
         mapOf(
             AUTHORIZATION_CODE to
@@ -182,8 +187,9 @@ class OAuth2HttpRequestHandler(
                     dpop = dpop,
                 ),
             CLIENT_CREDENTIALS to ClientCredentialsGrantHandler(config.tokenProvider),
-            JWT_BEARER to JwtBearerGrantHandler(config.tokenProvider, dropInheritedKeyBinding = config.dpop),
-            TOKEN_EXCHANGE to TokenExchangeGrantHandler(config.tokenProvider, dropInheritedKeyBinding = config.dpop),
+            JWT_BEARER to JwtBearerGrantHandler(config.tokenProvider, dropInheritedKeyBinding = config.dpop, identityAssertionGrant = identityAssertionGrant),
+            TOKEN_EXCHANGE to
+                TokenExchangeGrantHandler(config.tokenProvider, dropInheritedKeyBinding = config.dpop, identityAssertionGrant = identityAssertionGrant),
             REFRESH_TOKEN to
                 RefreshTokenGrantHandler(config.tokenProvider, refreshTokenManager, config.rotateRefreshToken, dpop, ::pollTokenCallback),
             PASSWORD to PasswordGrantHandler(config.tokenProvider),
@@ -344,7 +350,8 @@ class OAuth2HttpRequestHandler(
                         requestObjectSigningAlgValuesSupported =
                             requestObjectVerifier?.let { RequestObjectVerifier.SIGNING_ALGORITHMS.map { algorithm -> algorithm.name } },
                     ).withClientMetadata(it)
-                    .withPrivateKeyJwt(),
+                    .withPrivateKeyJwt()
+                    .withIdentityAssertionGrant(),
             )
         }
 
@@ -382,6 +389,15 @@ class OAuth2HttpRequestHandler(
         if (!clientAuthenticator.authenticate(this, grantType)) {
             clientAssertionValidator?.validate(this, url.toIssuerUrl().toString())
         }
+    }
+
+    private fun WellKnown.withIdentityAssertionGrant(): WellKnown {
+        if (identityAssertionGrant == null) return this
+        return copy(
+            grantTypesSupported = grantHandlers.keys.map { it.value }.sorted(),
+            identityChainingRequestedTokenTypesSupported = listOf(ID_JAG_TOKEN_TYPE),
+            authorizationGrantProfilesSupported = listOf(ID_JAG_GRANT_PROFILE),
+        )
     }
 
     private fun Route.Builder.jwks() =
@@ -593,7 +609,9 @@ class OAuth2HttpRequestHandler(
                     }
                 val grantHandler: GrantHandler = grantHandlers[grantType] ?: unsupportedGrantType(grantType)
                 val tokenResponse = grantHandler.tokenResponse(it, it.url.toIssuerUrl(), tokenCallback)
-                json(proofKey?.let { key -> tokenResponse.boundTo(key, issuerId) } ?: tokenResponse).withNoStore()
+                // an ID-JAG is not an access token, and redeeming one with a key binding is refused
+                val bindingKey = proofKey?.takeIf { tokenResponse.issuedTokenType != ID_JAG_TOKEN_TYPE }
+                json(bindingKey?.let { key -> tokenResponse.boundTo(key, issuerId) } ?: tokenResponse).withNoStore()
             }
         }
 

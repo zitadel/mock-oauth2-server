@@ -150,6 +150,20 @@ internal class OAuth2ConfigTest {
     }
 
     @Test
+    fun `identity assertion grant should be read from json and be off by default`() {
+        OAuth2Config.fromJson("{}").identityAssertionGrant shouldBe null
+        OAuth2Config.fromJson("""{"identityAssertionGrant": {}}""").identityAssertionGrant shouldBe IdentityAssertionGrantConfig()
+        val json =
+            """{"identityAssertionGrant": {"allowedAudiences": ["https://as.example"],
+               "trustedIssuers": {"https://idp.example": {"keys": [${generateRsaKey().toPublicJWK().toJSONString()}]}}}}"""
+
+        val grant = checkNotNull(OAuth2Config.fromJson(json).identityAssertionGrant)
+
+        grant.allowedAudiences shouldBe setOf("https://as.example")
+        grant.trustedIssuers.keys shouldBe setOf("https://idp.example")
+    }
+
+    @Test
     fun `create full config from json with multiple tokenCallbacks`() {
         val config = OAuth2Config.fromJson(configJson)
         config.interactiveLogin shouldBe true

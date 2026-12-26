@@ -23,6 +23,17 @@ import tools.jackson.module.kotlin.readValue
 import java.io.File
 import java.time.Instant
 
+/** Settings for the Identity Assertion JWT Authorization Grant (ID-JAG). */
+data class IdentityAssertionGrantConfig
+    @JvmOverloads
+    constructor(
+        /** Keys of identity providers outside this server, per issuer identifier. Issuers of this server are always trusted. */
+        @JsonDeserialize(contentUsing = OAuth2Config.JwkSetDeserializer::class)
+        val trustedIssuers: Map<String, JWKSet> = emptyMap(),
+        /** The audiences an ID-JAG can be requested for. Any audience when not set. */
+        val allowedAudiences: Set<String>? = null,
+    )
+
 data class OAuth2Config
     @JvmOverloads
     constructor(
@@ -53,6 +64,8 @@ data class OAuth2Config
         /** Public keys per client_id. When set, `private_key_jwt` client assertions are fully validated. */
         @JsonDeserialize(contentUsing = JwkSetDeserializer::class)
         val clientAssertionKeys: Map<String, JWKSet>? = null,
+        /** When set, ID-JAGs are issued through Token Exchange and redeemed through the JWT Bearer grant. */
+        val identityAssertionGrant: IdentityAssertionGrantConfig? = null,
     ) {
         init {
             require(refreshTokenExpiry >= 0) { "refreshTokenExpiry must be 0 (no expiry) or a number of seconds, was $refreshTokenExpiry" }
