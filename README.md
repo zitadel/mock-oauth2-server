@@ -860,7 +860,7 @@ The first path segment in any URL is the `issuerId`. Every issuer has its own se
 | Login submit (`interactiveLogin`) | `POST` | `/{issuerId}/authorize?{authorization request}` | none: the login page posts `username` and optional `claims` to the authorize URL with its query string |
 | Pushed authorization request (`pushedAuthorizationRequests`) | `POST` | `/{issuerId}/pushed-authorization-request` | [RFC 9126](https://www.rfc-editor.org/rfc/rfc9126) |
 | Token | `POST` | `/{issuerId}/token` | [RFC 6749](https://datatracker.ietf.org/doc/html/rfc6749), [RFC 7523](https://datatracker.ietf.org/doc/html/rfc7523), [RFC 8693](https://datatracker.ietf.org/doc/html/rfc8693) |
-| Pushed authorization request | that the request identifies a client, that `client_id` matches it, and the same request validation as at authorize | the client credentials |
+| Pushed authorization request | that the request identifies a client, that `client_id` matches it, and the same request validation as at authorize | client secrets, `client_assertion` signatures (unless `clientAssertionKeys` is set) |
 | UserInfo | `GET`, `POST` | `/{issuerId}/userinfo` | [OpenID Connect Core §5.3](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo), [RFC 6750](https://datatracker.ietf.org/doc/html/rfc6750) |
 | Introspect | `POST` | `/{issuerId}/introspect` | [RFC 7662](https://datatracker.ietf.org/doc/html/rfc7662) |
 | Revoke | `POST` | `/{issuerId}/revoke` | [RFC 7009](https://datatracker.ietf.org/doc/html/rfc7009) |
@@ -912,7 +912,7 @@ The mock rejects invalid requests like a real authorization server, so your test
 | Token | authorization codes, PKCE, refresh tokens, client authentication, `resource` format and that it was granted | client secrets, `client_assertion` signatures (unless `clientAssertionKeys` is set), the `assertion` and `subject_token` in the JWT Bearer and Token Exchange grants (except for ID-JAG when `identityAssertionGrant` is set), the username and password in the password grant |
 | UserInfo | the bearer token's signature, issuer and expiry | whether the access token was revoked |
 | Introspect | that the request is authenticated, and the token's signature, issuer and expiry | the client credentials, whether the access token was revoked |
-| Revoke | that the client is identified, and that a refresh token belongs to that client | client credentials; access tokens stay valid until they expire |
+| Revoke | that the client is identified, and that a refresh token belongs to that client | client secrets, `client_assertion` signatures (unless `clientAssertionKeys` is set); access tokens stay valid until they expire |
 | Device authorization and verification | that the client is identified, no repeated parameters, the device and user codes, their expiry, the polling interval | client secrets, repeated attempts to guess a `user_code`, who approves |
 | End session | — | whether `post_logout_redirect_uri` is registered, `id_token_hint` |
 
