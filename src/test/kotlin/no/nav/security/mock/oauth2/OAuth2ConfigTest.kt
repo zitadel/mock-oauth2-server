@@ -20,6 +20,8 @@ import no.nav.security.mock.oauth2.HttpServerConfig.withUnknownHttpServer
 import no.nav.security.mock.oauth2.SigningKey.signingJsonGenerated
 import no.nav.security.mock.oauth2.SigningKey.signingJsonSpecified
 import no.nav.security.mock.oauth2.SigningKey.signingJsonUnsupported
+import no.nav.security.mock.oauth2.authzen.AuthZenConfig
+import no.nav.security.mock.oauth2.authzen.AuthZenRule
 import no.nav.security.mock.oauth2.http.MockWebServerWrapper
 import no.nav.security.mock.oauth2.http.NettyWrapper
 import org.intellij.lang.annotations.Language
@@ -49,6 +51,16 @@ internal class OAuth2ConfigTest {
         config.refreshTokenExpiry shouldBe 86400
         config.refreshTokenLimit shouldBe 10_000
         config.authorizationCodeLimit shouldBe 10_000
+    }
+
+    @Test
+    fun `authzen rules should be read from json and default to off`() {
+        OAuth2Config.fromJson("{}").authzen shouldBe null
+
+        val json = """{"authzen":{"rules":[{"decision":true,"subject":{"id":"alice"}}]}}"""
+
+        OAuth2Config.fromJson(json).authzen shouldBe
+            AuthZenConfig(rules = listOf(AuthZenRule(decision = true, subject = mapOf("id" to "alice"))), defaultDecision = false)
     }
 
     @Test

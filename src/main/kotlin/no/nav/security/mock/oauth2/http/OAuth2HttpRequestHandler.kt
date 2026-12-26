@@ -24,6 +24,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import io.netty.handler.codec.http.HttpHeaderNames
 import no.nav.security.mock.oauth2.OAuth2Config
 import no.nav.security.mock.oauth2.OAuth2Exception
+import no.nav.security.mock.oauth2.authzen.AuthZenRequestIdInterceptor
+import no.nav.security.mock.oauth2.authzen.authZen
 import no.nav.security.mock.oauth2.debugger.DebuggerRequestHandler
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.AUTHORIZATION
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.END_SESSION
@@ -228,7 +230,7 @@ class OAuth2HttpRequestHandler(
     val authorizationServer: Route =
         routes {
             exceptionHandler(exceptionHandler)
-            interceptors(CorsInterceptor())
+            interceptors(CorsInterceptor(), AuthZenRequestIdInterceptor())
             wellKnown()
             jwks()
             authorization()
@@ -237,6 +239,7 @@ class OAuth2HttpRequestHandler(
             revocation(refreshTokenManager)
             userInfo(config.tokenProvider)
             introspect(config.tokenProvider)
+            config.authzen?.let { authZen(it) }
             preflight()
             staticAssets()
             get("/favicon.ico") { OAuth2HttpResponse(status = 200) }
