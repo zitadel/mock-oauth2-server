@@ -85,6 +85,18 @@ data class WellKnown(
     @JsonProperty("dpop_signing_alg_values_supported")
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val dpopSigningAlgValuesSupported: List<String>? = null,
+    @JsonProperty("registration_endpoint")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val registrationEndpoint: String? = null,
+    @JsonProperty("token_endpoint_auth_methods_supported")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val tokenEndpointAuthMethodsSupported: List<String>? = null,
+    @JsonProperty("token_endpoint_auth_signing_alg_values_supported")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val tokenEndpointAuthSigningAlgValuesSupported: List<String>? = null,
+    @JsonProperty("client_id_metadata_document_supported")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val clientIdMetadataDocumentSupported: Boolean? = null,
     @JsonProperty("scopes_supported")
     val scopesSupported: List<String> = listOf("openid"),
     @JsonProperty("claims_supported")

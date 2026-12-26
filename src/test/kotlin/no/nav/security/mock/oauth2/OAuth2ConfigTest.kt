@@ -71,6 +71,21 @@ internal class OAuth2ConfigTest {
     }
 
     @Test
+    fun `client registration and metadata documents should be read from json and default to off`() {
+        OAuth2Config.fromJson("{}").run {
+            dynamicClientRegistration shouldBe false
+            clientIdMetadataDocument shouldBe false
+            clientMetadataAllowLoopback shouldBe false
+        }
+        val json = """{"dynamicClientRegistration":true,"clientIdMetadataDocument":true,"clientMetadataAllowLoopback":true}"""
+        OAuth2Config.fromJson(json).run {
+            dynamicClientRegistration shouldBe true
+            clientIdMetadataDocument shouldBe true
+            clientMetadataAllowLoopback shouldBe true
+        }
+    }
+
+    @Test
     fun `negative refresh token expiry or limit should be rejected`() {
         shouldThrow<DatabindException> { OAuth2Config.fromJson("""{"refreshTokenExpiry": -1}""") }
         shouldThrow<DatabindException> { OAuth2Config.fromJson("""{"refreshTokenLimit": -1}""") }

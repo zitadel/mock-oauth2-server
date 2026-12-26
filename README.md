@@ -644,6 +644,9 @@ When neither `JSON_CONFIG` nor `JSON_CONFIG_PATH` is set, the server looks for a
 | `dpop`               | `true` or `false`. When `true`, the server supports [DPoP](#dpop) ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)). Default `false`. |
 | `dpopRequireNonce`   | `true` or `false`. When `true`, DPoP proofs must carry a nonce issued by the server. Needs `dpop`. Default `false`. |
 | `authzen` | Fixed rules for an [AuthZEN policy decision point](#authzen-policy-decision-point). Omit to leave its endpoints off. |
+| `dynamicClientRegistration` | `true` or `false`. Adds the client registration and configuration endpoints, see [Client registration](#client-registration). Default `false`. |
+| `clientIdMetadataDocument` | `true` or `false`. Accepts a URL as `client_id` and reads the client's metadata from it, see [Client ID Metadata Documents](#client-id-metadata-documents). Default `false`. |
+| `clientMetadataAllowLoopback` | `true` or `false`. Lets metadata documents and `jwks_uri` be fetched from loopback addresses, over `http` too. Default `false`. |
 | `httpServer`         | The HTTP server implementation to use: `NettyWrapper` (default) or `MockWebServerWrapper`, which keeps every request in memory for `takeRequest()`. Can also be a JSON object with HTTPS enabled, for either type: `{"type": "NettyWrapper", "ssl": {...}}`. In a JVM test, `OAuth2Config` defaults to `MockWebServerWrapper`. |
 | `tokenCallbacks`     | A list of [`RequestMappingTokenCallback`](src/main/kotlin/no/nav/security/mock/oauth2/token/OAuth2TokenCallback.kt) objects that define which claims to return based on request parameters.                                                                                       |
 
@@ -700,6 +703,8 @@ The first path segment in any URL is the `issuerId`. Every issuer has its own se
 | Access evaluation (`authzen`) | `POST` | `/{issuerId}/access/v1/evaluation`, `/access/v1/evaluation` | [AuthZEN Authorization API 1.0](https://openid.net/specs/authorization-api-1_0.html) |
 | Access evaluations (`authzen`) | `POST` | `/{issuerId}/access/v1/evaluations`, `/access/v1/evaluations` | [AuthZEN Authorization API 1.0](https://openid.net/specs/authorization-api-1_0.html) |
 | Policy decision point metadata (`authzen`) | `GET` | `/.well-known/authzen-configuration`, `/.well-known/authzen-configuration/{issuerId}` | [AuthZEN Authorization API 1.0](https://openid.net/specs/authorization-api-1_0.html) |
+| Client registration (`dynamicClientRegistration`) | `POST` | `/{issuerId}/register` | [RFC 7591](https://datatracker.ietf.org/doc/html/rfc7591), [OpenID Connect Dynamic Client Registration 1.0](https://openid.net/specs/openid-connect-registration-1_0.html) |
+| Client configuration (`dynamicClientRegistration`) | `GET`, `PUT`, `DELETE` | `/{issuerId}/register/{client_id}` | [RFC 7592](https://datatracker.ietf.org/doc/html/rfc7592) |
 | End session | `GET`, `POST` | `/{issuerId}/endsession` | [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html) |
 | Debugger | `GET`, `POST` | `/{issuerId}/debugger` | see [Debugger](#debugger) |
 | Debugger callback | `GET`, `POST` | `/{issuerId}/debugger/callback` | see [Debugger](#debugger) |
@@ -733,7 +738,7 @@ The first path segment in any URL is the `issuerId`. Every issuer has its own se
 
 ### What each endpoint checks
 
-The mock rejects invalid requests like a real authorization server, so your tests catch them. It has no client registry, so some checks are skipped. Test those against your real server.
+The mock rejects invalid requests like a real authorization server, so your tests catch them. By default it knows nothing about your clients, so some checks are skipped. They are made for clients whose metadata it knows, see [Client registration](#client-registration). Test those against your real server.
 
 | Endpoint | Checks like a real server | Does not check |
 |---|---|---|
@@ -774,6 +779,33 @@ With `authzen` set, the server answers [AuthZEN](https://openid.net/specs/author
 The first matching rule decides, and `defaultDecision` (default `false`) applies when none does. A rule matches when everything it lists in `subject`, `action`, `resource` and `context` is present in the request, `properties` included. Text matches exactly, as `*` or as a regular expression, and other values must be equal. `responseContext` is returned as the decision's `context`.
 
 The rules are the same for every issuer. The endpoints require no authentication, and the search APIs are not implemented. Following the specification, the metadata of the issuer `default` is at `/.well-known/authzen-configuration/default`, not below `/default`.
+
+### Client registration
+
+With `"dynamicClientRegistration": true` a client can register itself and the discovery document announces `registration_endpoint`. Registrations are kept in memory, per issuer.
+
+```shell
+curl -X POST http://localhost:8080/default/register \
+  -H 'Content-Type: application/json' \
+  -d '{"redirect_uris": ["http://localhost:3000/callback"]}'
+```
+
+The response holds the `client_id`, the `client_secret` if the authentication method uses one, and the `registration_client_uri` with the `registration_access_token` to read, update or delete the registration.
+
+Requests that use the `client_id` of a registered client are checked against its registration:
+
+- the `redirect_uri` must be one of `redirect_uris`. A `native` client may use any port on an `http` loopback URI.
+- token and revocation requests must authenticate with the registered `token_endpoint_auth_method`. Secrets and client assertion signatures are verified.
+- the grant type must be one of `grant_types`.
+- a deleted client is rejected, and its refresh tokens are revoked. Access tokens stay valid until they expire.
+
+A `client_id` that was never registered is accepted as before. Registration needs no initial access token, software statements are ignored, and `scope`, `default_max_age`, `require_auth_time`, `default_acr_values`, `request_uris` and the request object settings are stored but not enforced. Pairwise subjects, encrypted ID tokens and signed or encrypted UserInfo responses are rejected.
+
+### Client ID Metadata Documents
+
+With `"clientIdMetadataDocument": true` a client can use a URL as its `client_id` without registering, as in [draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03). The server fetches the document on every authorization and token request, and applies it like a registration. Clients are public (`none`) or use `private_key_jwt`. Authorization responses of the server then carry the `iss` parameter from [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207).
+
+The URL must use `https` and resolve to a public address. To serve documents from your own machine in a test, set `"clientMetadataAllowLoopback": true`, which also allows `http` for loopback addresses.
 
 ### Server URL methods (Kotlin/Java API)
 

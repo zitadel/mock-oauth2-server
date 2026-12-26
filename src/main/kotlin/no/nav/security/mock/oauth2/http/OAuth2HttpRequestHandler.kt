@@ -27,6 +27,11 @@ import no.nav.security.mock.oauth2.OAuth2Config
 import no.nav.security.mock.oauth2.OAuth2Exception
 import no.nav.security.mock.oauth2.authzen.AuthZenRequestIdInterceptor
 import no.nav.security.mock.oauth2.authzen.authZen
+import no.nav.security.mock.oauth2.client.AuthMethod
+import no.nav.security.mock.oauth2.client.ClientAuthenticator
+import no.nav.security.mock.oauth2.client.ClientRegistrationEndpoint
+import no.nav.security.mock.oauth2.client.ClientRegistry
+import no.nav.security.mock.oauth2.client.toRegistrationEndpointUrl
 import no.nav.security.mock.oauth2.debugger.DebuggerRequestHandler
 import no.nav.security.mock.oauth2.dpop.DPOP
 import no.nav.security.mock.oauth2.dpop.DPoP
@@ -129,6 +134,8 @@ private fun AuthorizationRequest.requireWellFormedDpopKey() {
 private fun AuthorizationRequest.loginRequired(issuer: Issuer?) =
     AuthenticationErrorResponse(redirectionURI, OIDCError.LOGIN_REQUIRED, state, issuer, impliedResponseMode())
 
+private val CLIENT_ASSERTION_ALGORITHMS = listOf("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512")
+
 class OAuth2HttpRequestHandler(
     private val config: OAuth2Config,
 ) {
@@ -162,7 +169,26 @@ class OAuth2HttpRequestHandler(
             PASSWORD to PasswordGrantHandler(config.tokenProvider),
         )
 
-    private fun OAuth2HttpRequest.issuer(): Issuer? = if (config.authorizationResponseIssuer) Issuer(url.toIssuerUrl().toString()) else null
+    // RFC 9207 iss, which clients identified by a metadata document URL must get
+    private fun OAuth2HttpRequest.issuer(): Issuer? =
+        if (config.authorizationResponseIssuer || config.clientIdMetadataDocument) Issuer(url.toIssuerUrl().toString()) else null
+
+    private val clientRegistry = ClientRegistry(config)
+    private val clientAuthenticator = ClientAuthenticator(clientRegistry)
+    private val clientRegistration =
+        ClientRegistrationEndpoint(clientRegistry, refreshTokenManager) { config.tokenProvider.getAlgorithm() }
+
+    private fun OAuth2HttpRequest.asValidRegisteredAuthorizationRequest(): AuthorizationRequest {
+        val authRequest = asValidAuthorizationRequest()
+        val clientId = authRequest.clientID.value
+        val client = clientRegistry.find(url.issuerId(), clientId, url.toIssuerUrl().toString()) ?: return authRequest
+        if (!client.allowsRedirectUri(authRequest.redirectionURI)) invalidRequest("redirect_uri is not registered for this client")
+        if (AUTHORIZATION_CODE.value !in client.grantTypes) {
+            val message = "the client is not registered for the authorization_code grant"
+            throw OAuth2Exception(OAuth2Error.UNAUTHORIZED_CLIENT.setDescription(message), message)
+        }
+        return authRequest
+    }
 
     private val exceptionHandler: ExceptionHandler = { request, error ->
         val msg = ErrorObject.removeIllegalChars(error.message.orEmpty())
@@ -211,9 +237,10 @@ class OAuth2HttpRequestHandler(
         val parseResult = runCatching { asAuthorizationRequest() }
         val authRequest = parseResult.getOrNull()
         val parseException = parseResult.exceptionOrNull() as? ParseException
-        (authRequest?.clientID ?: parseException?.clientID) ?: return null
+        val clientId = authRequest?.clientID ?: parseException?.clientID ?: return null
         val redirectUri = authRequest?.redirectionURI ?: parseException?.redirectionURI ?: return null
         if (!redirectUri.isAbsolute) return null
+        if (!clientRegistry.mayRedirectTo(url.issuerId(), clientId.value, url.toIssuerUrl().toString(), redirectUri)) return null
         val responseMode = authRequest?.impliedResponseMode() ?: parseException?.responseMode ?: ResponseMode.QUERY
         if (responseMode !in SUPPORTED_RESPONSE_MODES) return null
         if (responseMode == ResponseMode.FORM_POST && !redirectUri.isHttp()) return null
@@ -251,7 +278,7 @@ class OAuth2HttpRequestHandler(
     val authorizationServer: Route =
         routes {
             exceptionHandler(exceptionHandler)
-            interceptors(CorsInterceptor(), AuthZenRequestIdInterceptor())
+            interceptors(corsInterceptor(), AuthZenRequestIdInterceptor())
             wellKnown()
             jwks()
             authorization()
@@ -261,11 +288,15 @@ class OAuth2HttpRequestHandler(
             userInfo(config.tokenProvider, dpop)
             introspect(config.tokenProvider, config.dpop)
             config.authzen?.let { authZen(it) }
+            if (config.dynamicClientRegistration) clientRegistration.routes(this)
             preflight()
             staticAssets()
             get("/favicon.ico") { OAuth2HttpResponse(status = 200) }
             attach(debuggerRequestHandler.route)
         }
+
+    private fun corsInterceptor() =
+        if (config.dynamicClientRegistration) CorsInterceptor(listOf("POST", "GET", "PUT", "DELETE", "OPTIONS")) else CorsInterceptor()
 
     fun enqueueTokenCallback(oAuth2TokenCallback: OAuth2TokenCallback) = tokenCallbackQueue.add(oAuth2TokenCallback)
 
@@ -273,13 +304,33 @@ class OAuth2HttpRequestHandler(
         get(OIDC_WELL_KNOWN, OAUTH2_WELL_KNOWN) {
             log.debug { "returning well-known json data for url=${it.url}" }
             json(
-                it.toWellKnown().copy(
-                    idTokenSigningAlgValuesSupported = listOf(config.tokenProvider.getAlgorithm().name),
-                    authorizationResponseIssParameterSupported = config.authorizationResponseIssuer.takeIf { enabled -> enabled },
-                    dpopSigningAlgValuesSupported = DPoP.SIGNING_ALGORITHMS.map { alg -> alg.name }.takeIf { config.dpop },
-                ),
+                it
+                    .toWellKnown()
+                    .copy(
+                        idTokenSigningAlgValuesSupported = listOf(config.tokenProvider.getAlgorithm().name),
+                        authorizationResponseIssParameterSupported = config.authorizationResponseIssuer.takeIf { enabled -> enabled },
+                        dpopSigningAlgValuesSupported = DPoP.SIGNING_ALGORITHMS.map { alg -> alg.name }.takeIf { config.dpop },
+                    ).withClientMetadata(it),
             )
         }
+
+    private fun WellKnown.withClientMetadata(request: OAuth2HttpRequest): WellKnown {
+        if (!clientRegistry.enabled) return this
+        val registration = config.dynamicClientRegistration
+        return copy(
+            registrationEndpoint =
+                request.url
+                    .toRegistrationEndpointUrl(request.url.toIssuerUrl())
+                    .toString()
+                    .takeIf { registration },
+            tokenEndpointAuthMethodsSupported = if (registration) AuthMethod.all else AuthMethod.keyBased.toList(),
+            tokenEndpointAuthSigningAlgValuesSupported =
+                if (registration) listOf("HS256", "HS384", "HS512") + CLIENT_ASSERTION_ALGORITHMS else CLIENT_ASSERTION_ALGORITHMS,
+            clientIdMetadataDocumentSupported = true.takeIf { config.clientIdMetadataDocument },
+            authorizationResponseIssParameterSupported =
+                true.takeIf { config.authorizationResponseIssuer || config.clientIdMetadataDocument },
+        )
+    }
 
     private fun Route.Builder.jwks() =
         get(JWKS) {
@@ -297,7 +348,7 @@ class OAuth2HttpRequestHandler(
                 if (it.isFormPostedAuthorizationRequest()) {
                     authorize(it, authorizationCodeHandler)
                 } else {
-                    val authRequest = it.asValidAuthorizationRequest()
+                    val authRequest = it.asValidRegisteredAuthorizationRequest()
                     if (config.dpop) authRequest.requireWellFormedDpopKey()
                     val login: Login = loginRequestHandler.loginSubmit(it)
                     authenticationSuccess(authorizationCodeHandler.authorizationCodeResponse(it.url.issuerId(), authRequest, login, it.issuer()))
@@ -309,7 +360,7 @@ class OAuth2HttpRequestHandler(
         request: OAuth2HttpRequest,
         authorizationCodeHandler: AuthorizationCodeHandler,
     ): OAuth2HttpResponse {
-        val authRequest = request.asValidAuthorizationRequest()
+        val authRequest = request.asValidRegisteredAuthorizationRequest()
         if (config.dpop) authRequest.requireWellFormedDpopKey()
         return when {
             config.interactiveLogin && authRequest.isPromptNone() -> {
@@ -355,6 +406,7 @@ class OAuth2HttpRequestHandler(
         post(REVOKE) {
             log.debug { "handle revocation request $it" }
             val clientId = it.identifiedClientIdOrFail()
+            clientAuthenticator.authenticate(it)
             val token: RefreshToken = it.formParameters.get("token") ?: missingParameter("token")
             when (val hint = it.formParameters.get("token_type_hint")) {
                 null, "refresh_token", "access_token" -> {
@@ -392,6 +444,7 @@ class OAuth2HttpRequestHandler(
                 it.requireWellFormedBasicAuthentication()
                 val grantType = it.grantType()
                 val issuerId = it.url.issuerId()
+                clientAuthenticator.authenticate(it, grantType)
                 // verified before an enqueued callback is taken, so that a rejected proof does not consume it
                 val proofKey = dpop?.verifyTokenRequest(it)
                 val tokenCallback: OAuth2TokenCallback =

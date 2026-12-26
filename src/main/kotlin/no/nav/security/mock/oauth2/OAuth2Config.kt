@@ -42,6 +42,9 @@ data class OAuth2Config
         val dpop: Boolean = false,
         val dpopRequireNonce: Boolean = false,
         val authzen: AuthZenConfig? = null,
+        val dynamicClientRegistration: Boolean = false,
+        val clientIdMetadataDocument: Boolean = false,
+        val clientMetadataAllowLoopback: Boolean = false,
     ) {
         init {
             require(refreshTokenExpiry >= 0) { "refreshTokenExpiry must be 0 (no expiry) or a number of seconds, was $refreshTokenExpiry" }
