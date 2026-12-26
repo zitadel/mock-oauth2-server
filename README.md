@@ -97,7 +97,7 @@ It supports multi-issuer setups, all major OAuth2 grant types, token customizati
 - [Identity Assertion JWT Authorization Grant](#identity-assertion-jwt-authorization-grant-id-jag) (ID-JAG), when `identityAssertionGrant` is set
 - OAuth2 Refresh Token Grant
 - OAuth2 Device Authorization Grant ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)), when [enabled](#device-authorization-grant)
-- Resource indicators ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)) on the authorization and token endpoints, see [`resource` and the access token audience](#resource-indicators)
+- Resource indicators ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)) on the authorization, token and device authorization endpoints, see [`resource` and the access token audience](#resource-indicators)
 - OAuth2 Resource Owner Password Credentials Grant
   - avoid it if you can: [RFC 9700](https://datatracker.ietf.org/doc/html/rfc9700#section-2.4) says it "MUST NOT be used", and OAuth 2.1 removes it
 
@@ -254,7 +254,7 @@ Set `deviceAuthorizationGrant` to `true` to enable [RFC 8628](https://www.rfc-ed
 val server = MockOAuth2Server(OAuth2Config(deviceAuthorizationGrant = true))
 ```
 
-This adds `POST /{issuerId}/device_authorization`, the verification page `/{issuerId}/device_verification` and the grant type `urn:ietf:params:oauth:grant-type:device_code` on the token endpoint, and announces `device_authorization_endpoint` and `grant_types_supported` in the discovery document. Registered and metadata document clients, and clients in `clientAssertionKeys`, authenticate at `device_authorization` as at the revocation endpoint. `resource` values sent there ([RFC 8707](#resource-indicators)) are granted to the device code.
+This adds `POST /{issuerId}/device_authorization`, the verification page `/{issuerId}/device_verification` and the grant type `urn:ietf:params:oauth:grant-type:device_code` on the token endpoint, and announces `device_authorization_endpoint` and `grant_types_supported` in the discovery document. Registered and metadata document clients, and clients in `clientAssertionKeys`, authenticate at `device_authorization` as at the revocation endpoint. Registered and metadata document clients need `urn:ietf:params:oauth:grant-type:device_code` in their `grant_types` to redeem the code. `resource` values sent there ([RFC 8707](#resource-indicators)) are granted to the device code.
 
 The token endpoint answers `authorization_pending` until the user decides, `slow_down` if a pending code is polled more often than every `devicePollingInterval` seconds (each time adding 5 seconds to that code's interval), `access_denied` if the user denied, and `expired_token` after `deviceCodeExpiry` seconds. Both durations are measured on the token provider's clock. A `device_code` can be redeemed once.
 
@@ -506,7 +506,7 @@ For a `RequestMappingTokenCallback`, an `aud` claim in the matched mapping is us
 
 #### Resource indicators
 
-A client can name the APIs it wants a token for with one or more `resource` parameters ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)), on the authorization request and on any token request. They become the access token's `aud`; the ID token's `aud` stays the `client_id`. No configuration is needed.
+A client can name the APIs it wants a token for with one or more `resource` parameters ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)), on the authorization request, the device authorization request and any token request. They become the access token's `aud`; the ID token's `aud` stays the `client_id`. No configuration is needed.
 
 ```shell
 curl http://localhost:8080/default/token -d grant_type=client_credentials -d client_id=app -d client_secret=secret \
@@ -514,9 +514,9 @@ curl http://localhost:8080/default/token -d grant_type=client_credentials -d cli
 ```
 
 - A `resource` must be an absolute URI without a fragment, otherwise the request is refused with `invalid_target`.
-- Resources named on the authorization request limit what the code and its refresh tokens can be used for. A token request may name some of them; naming another one is refused with `invalid_target`.
+- Resources named on the authorization or device authorization request limit what the code or device code and its refresh tokens can be used for. A token request may name some of them; naming another one is refused with `invalid_target`.
 - A token request without `resource` gets all of the granted resources. Narrowing one access token does not narrow the refresh token.
-- If the authorization request named no resource, those on the code exchange become the granted resources.
+- If the authorization or device authorization request named no resource, those on the code or device code exchange become the granted resources.
 - If neither named one, a refresh may name any resource.
 
 The mock has no registry of resources, so it accepts any well-formed one, and it does not change the `scope` per resource.
@@ -640,7 +640,7 @@ By default the signature of a `private_key_jwt` client assertion is not verified
 MockOAuth2Server(OAuth2Config(clientAssertionKeys = mapOf("my-client" to JWKSet(clientKey.toPublicJWK()))))
 ```
 
-This applies to every request to the token and revocation endpoints that sends `client_assertion` or `client_assertion_type`. It is refused with `invalid_client` unless:
+This applies to every request to the token, revocation, pushed authorization request and device authorization endpoints that sends `client_assertion` or `client_assertion_type`, except from a registered or metadata document client, which is held to its own metadata instead. It is refused with `invalid_client` unless:
 
 - `client_assertion_type` is `urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, and no `Authorization` header or `client_secret` is sent with it
 - the JWT is signed with an RSA or EC key registered for the client (`client_secret_jwt` is not supported)
@@ -720,14 +720,14 @@ Browser based OAuth2 clients and SPAs can call the token, JWKS and other endpoin
 
 With `"dpop": true` (or `OAuth2Config(dpop = true)`) the server implements [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449), Demonstrating Proof of Possession. Requests that send no `DPoP` header keep getting `Bearer` tokens.
 
-- The token endpoint accepts a proof for every grant type. The response then has `token_type` `DPoP` and the access token carries the key thumbprint in `cnf.jkt`. An unacceptable proof gives `invalid_dpop_proof`.
+- The token endpoint accepts a proof for every grant type. The response then has `token_type` `DPoP` and the access token carries the key thumbprint in `cnf.jkt`, except for an issued ID-JAG, which is not bound. An unacceptable proof gives `invalid_dpop_proof`.
 - Refresh tokens of public clients (requests without client authentication) are bound to the key, and refreshing needs a proof for the same key.
 - The `dpop_jkt` authorization request parameter binds the authorization code to a key.
 - `userinfo` requires `Authorization: DPoP <token>` and a proof with `ath` for a bound token, and refuses a bound token sent as `Bearer`.
 - Introspection returns `token_type` `DPoP` and `cnf` for a bound token.
 - The discovery document lists `dpop_signing_alg_values_supported` (RSA and ECDSA algorithms; `EdDSA` is not supported).
 
-A proof is accepted up to 5 minutes after its `iat` (1 minute of clock skew into the future) and only once. Both are checked against the system clock, not a configured `systemTime`. With `"dpopRequireNonce": true` the token and userinfo endpoints answer `use_dpop_nonce` with a `DPoP-Nonce` header until the proof carries that nonce; a nonce is valid for 5 minutes.
+A proof is accepted up to 5 minutes after its `iat` (1 minute of clock skew into the future) and only once. Both are checked against the system clock, not a configured `systemTime`. With `"dpopRequireNonce": true` the token, userinfo and pushed authorization request endpoints answer `use_dpop_nonce` with a `DPoP-Nonce` header until the proof carries that nonce; a nonce is valid for 5 minutes.
 
 ### Pushed authorization requests
 
@@ -760,7 +760,7 @@ Register a client's public keys to let it send its authorization parameters as a
 }
 ```
 
-The client then sends the user to `/{issuerId}/authorize?client_id=myclient&request=<JWT>`, and the discovery documents list `request_parameter_supported` and `request_object_signing_alg_values_supported`. The JWT must be signed with a registered key using an RSA or EC algorithm and contain the same `client_id`. If present, `iss` must be the `client_id`, `aud` must contain the issuer URL, `exp` and `nbf` must be current (60 seconds of clock skew are allowed, measured on the token provider's clock) and `typ` must be `oauth-authz-req+jwt` or `JWT`. Only the parameters inside the JWT are used; other parameters sent to `/authorize` are ignored. A request object that fails these checks gets `invalid_request_object`. Unsigned and encrypted request objects are not accepted, neither is `request_uri`, and signing is never required.
+The client then sends the user to `/{issuerId}/authorize?client_id=myclient&request=<JWT>`, and the discovery documents list `request_parameter_supported` and `request_object_signing_alg_values_supported`. The JWT must be signed with a registered key using an RSA or EC algorithm and contain the same `client_id`. If present, `iss` must be the `client_id`, `aud` must contain the issuer URL, `exp` and `nbf` must be current (60 seconds of clock skew are allowed, measured on the token provider's clock) and `typ` must be `oauth-authz-req+jwt` or `JWT`. Only the parameters inside the JWT are used; other parameters sent to `/authorize` are ignored. A request object that fails these checks gets `invalid_request_object`. Unsigned and encrypted request objects are not accepted, neither is a `request_uri` other than one issued by the [pushed authorization request](#pushed-authorization-requests) endpoint, and signing is never required.
 
 ### Debugger
 
@@ -962,7 +962,7 @@ The response holds the `client_id`, the `client_secret` if the authentication me
 Requests that use the `client_id` of a registered client are checked against its registration:
 
 - the `redirect_uri` must be one of `redirect_uris`. A `native` client may use any port on an `http` loopback URI.
-- token, revocation, pushed authorization and device authorization requests must authenticate with the registered `token_endpoint_auth_method`. Secrets and client assertion signatures are verified.
+- token, revocation, pushed authorization and device authorization requests must authenticate with the registered `token_endpoint_auth_method`. Secrets and client assertion signatures are verified, and an assertion with a `jti` is accepted once. A malformed assertion gets `invalid_client`.
 - the grant type must be one of `grant_types`.
 - a deleted client is rejected, and its refresh tokens are revoked. Access tokens stay valid until they expire.
 

@@ -124,6 +124,29 @@ class ClientIdMetadataDocumentIntegrationTest {
         }
     }
 
+    @Test
+    fun `a metadata document client should be able to use the device_code grant when it is enabled`() {
+        response = { json(document(it) + mapOf("grant_types" to listOf("urn:ietf:params:oauth:grant-type:device_code"))) }
+        val enabled = OAuth2Config(clientIdMetadataDocument = true, clientMetadataAllowLoopback = true, deviceAuthorizationGrant = true)
+        withMockOAuth2Server(enabled) {
+            val device =
+                client
+                    .tokenRequest(url("/default/device_authorization"), mapOf("client_id" to clientId()))
+                    .parse<Map<String, Any>>()
+            client.get((device["verification_uri_complete"] as String).toHttpUrl()).close()
+
+            client
+                .tokenRequest(
+                    tokenEndpointUrl("default"),
+                    mapOf(
+                        "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
+                        "device_code" to device["device_code"] as String,
+                        "client_id" to clientId(),
+                    ),
+                ).code shouldBe 200
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(
         strings = [

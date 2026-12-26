@@ -19,7 +19,8 @@ internal class ClientRegistry(
 ) {
     val enabled = config.dynamicClientRegistration || config.clientIdMetadataDocument
     val fetcher = MetadataFetcher(config.clientMetadataAllowLoopback)
-    private val metadataDocuments = ClientIdMetadataDocumentResolver(fetcher)
+    val grantTypes = supportedGrantTypes(config.deviceAuthorizationGrant)
+    private val metadataDocuments = ClientIdMetadataDocumentResolver(fetcher, grantTypes)
     private val registered = ConcurrentHashMap<ClientKey, Client>()
     private val deleted = ConcurrentHashMap.newKeySet<ClientKey>()
 

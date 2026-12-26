@@ -21,7 +21,6 @@ import java.text.ParseException
 import java.time.Duration
 import java.time.Instant
 import java.util.Date
-import java.util.concurrent.ConcurrentHashMap
 
 internal val CLIENT_ASSERTION_SIGNING_ALGORITHMS: Set<JWSAlgorithm> = JWSAlgorithm.Family.RSA + JWSAlgorithm.Family.EC - JWSAlgorithm.ES256K
 
@@ -41,10 +40,7 @@ internal class ClientAssertionValidator(
     private val clientKeys: Map<String, JWKSet>,
     private val now: () -> Instant,
 ) {
-    private val usedIds = ConcurrentHashMap<UsedId, Instant>()
-
-    @Volatile
-    private var lastPurge: Instant = Instant.MIN
+    private val usedIds = UsedJwtIds(now)
 
     fun validate(
         request: OAuth2HttpRequest,
@@ -74,7 +70,9 @@ internal class ClientAssertionValidator(
         if (claims.expirationTime.toInstant().isAfter(now().plus(MAX_LIFETIME))) {
             reject("exp must be at most ${MAX_LIFETIME.toSeconds()} seconds from now")
         }
-        claims.jwtid?.let { rejectReplay(UsedId(issuer, clientId, it), claims.expirationTime.toInstant()) }
+        claims.jwtid?.let {
+            if (!usedIds.add(issuer, clientId, it, claims.expirationTime.toInstant())) reject("jti has already been used")
+        }
     }
 
     private fun parse(assertion: String): SignedJWT =
@@ -121,30 +119,9 @@ internal class ClientAssertionValidator(
         }
     }
 
-    private fun rejectReplay(
-        id: UsedId,
-        expiry: Instant,
-    ) {
-        val time = now()
-        if (Duration.between(lastPurge, time) >= PURGE_INTERVAL) {
-            lastPurge = time
-            usedIds.values.removeIf { it.isBefore(time) }
-        }
-        // an expired assertion is still accepted within the clock skew, so its jti has to be kept that long too
-        val keepUntil = expiry.plusSeconds(DefaultJWTClaimsVerifier.DEFAULT_MAX_CLOCK_SKEW_SECONDS.toLong())
-        if (usedIds.putIfAbsent(id, keepUntil) != null) reject("jti has already been used")
-    }
-
     private fun reject(reason: String): Nothing = invalidClient(ErrorObject.removeIllegalChars("invalid client_assertion: $reason"))
-
-    private data class UsedId(
-        val issuer: String,
-        val clientId: String,
-        val jwtId: String,
-    )
 
     private companion object {
         val MAX_LIFETIME: Duration = Duration.ofHours(1)
-        val PURGE_INTERVAL: Duration = Duration.ofMinutes(1)
     }
 }

@@ -7,12 +7,14 @@ import com.nimbusds.jose.jwk.JWKSet
 import com.nimbusds.jwt.SignedJWT
 import com.nimbusds.oauth2.sdk.GrantType
 import com.nimbusds.oauth2.sdk.OAuth2Error
+import com.nimbusds.oauth2.sdk.ParseException
 import com.nimbusds.oauth2.sdk.auth.ClientAuthentication
 import com.nimbusds.oauth2.sdk.auth.ClientSecretBasic
 import com.nimbusds.oauth2.sdk.auth.ClientSecretJWT
 import com.nimbusds.oauth2.sdk.auth.ClientSecretPost
 import com.nimbusds.oauth2.sdk.auth.PrivateKeyJWT
 import no.nav.security.mock.oauth2.OAuth2Exception
+import no.nav.security.mock.oauth2.clientauth.UsedJwtIds
 import no.nav.security.mock.oauth2.extensions.issuerId
 import no.nav.security.mock.oauth2.extensions.toIssuerUrl
 import no.nav.security.mock.oauth2.extensions.toTokenEndpointUrl
@@ -33,12 +35,14 @@ private const val CLOCK_SKEW_SECONDS = 60L
 internal class ClientAuthenticator(
     private val registry: ClientRegistry,
 ) {
+    private val usedIds = UsedJwtIds(Instant::now)
+
     fun authenticate(
         request: OAuth2HttpRequest,
         grantType: GrantType? = null,
     ): Boolean {
         if (!registry.enabled) return false
-        val authentication = ClientAuthentication.parse(request.asNimbusHTTPRequest())
+        val authentication = request.clientAuthentication()
         val claimedIds = listOfNotNull(authentication?.clientID?.value, request.formParameters.get("client_id")).distinct()
         val issuer = request.url.toIssuerUrl().toString()
         val client = claimedIds.firstNotNullOfOrNull { registry.find(request.url.issuerId(), it, issuer) } ?: return false
@@ -60,6 +64,14 @@ internal class ClientAuthenticator(
         }
         return true
     }
+
+    private fun OAuth2HttpRequest.clientAuthentication(): ClientAuthentication? =
+        try {
+            ClientAuthentication.parse(asNimbusHTTPRequest())
+        } catch (e: ParseException) {
+            if (formParameters.get("client_assertion") == null && formParameters.get("client_assertion_type") == null) throw e
+            invalidClient("malformed client_assertion")
+        }
 
     private fun ClientAuthentication?.methodName(): String =
         when (this) {
@@ -126,5 +138,7 @@ internal class ClientAuthenticator(
         if (expiry == null || expiry.isBefore(Instant.now().minusSeconds(CLOCK_SKEW_SECONDS))) {
             invalidClient("client_assertion is expired")
         }
+        val jwtId = claims.jwtid ?: return
+        if (!usedIds.add(request.url.toIssuerUrl().toString(), id, jwtId, expiry)) invalidClient("client_assertion jti has already been used")
     }
 }

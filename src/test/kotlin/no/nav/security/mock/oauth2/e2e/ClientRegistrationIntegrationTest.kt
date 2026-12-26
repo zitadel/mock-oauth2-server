@@ -38,6 +38,7 @@ import java.time.Instant
 import java.util.Date
 
 private const val REDIRECT_URI = "https://app.example.com/callback"
+private const val DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
 class ClientRegistrationIntegrationTest {
     private val client = client()
@@ -198,6 +199,54 @@ class ClientRegistrationIntegrationTest {
 
             redeemWith(RSAKeyGenerator(2048).generate()).code shouldBe 401
             redeemWith(key).code shouldBe 200
+        }
+    }
+
+    @Test
+    fun `a registered client should be able to use the device_code grant when it is enabled`() {
+        withMockOAuth2Server(OAuth2Config(dynamicClientRegistration = true, deviceAuthorizationGrant = true)) {
+            val registration = registered("grant_types" to listOf(DEVICE_CODE_GRANT))
+            val device =
+                client
+                    .tokenRequest(url("/default/device_authorization"), basic(registration), mapOf("scope" to "api"))
+                    .parse<Map<String, Any>>()
+            client.get((device["verification_uri_complete"] as String).toHttpUrl()).close()
+
+            client
+                .tokenRequest(
+                    tokenEndpointUrl("default"),
+                    basic(registration),
+                    mapOf("grant_type" to DEVICE_CODE_GRANT, "device_code" to device["device_code"] as String),
+                ).code shouldBe 200
+        }
+    }
+
+    @Test
+    fun `the device_code grant should not be registrable unless enabled`() {
+        withMockOAuth2Server(config) {
+            register(mapOf("grant_types" to listOf(DEVICE_CODE_GRANT))).parse<Map<String, Any>>()["error"] shouldBe "invalid_client_metadata"
+        }
+    }
+
+    @Test
+    fun `a private_key_jwt assertion should only be accepted once and a malformed one should be invalid_client`() {
+        val key = RSAKeyGenerator(2048).keyID("k1").generate()
+        withMockOAuth2Server(config) {
+            val registration =
+                registered(
+                    "token_endpoint_auth_method" to "private_key_jwt",
+                    "grant_types" to listOf("client_credentials"),
+                    "response_types" to emptyList<String>(),
+                    "jwks" to mapOf("keys" to listOf(key.toPublicJWK().toJSONObject())),
+                )
+            val assertion = assertion(registration.id, JWSAlgorithm.RS256, RSASSASigner(key), jwtId = "once")
+
+            fun request(parameters: Map<String, String>) =
+                client.tokenRequest(tokenEndpointUrl("default"), mapOf("grant_type" to "client_credentials", "client_id" to registration.id) + parameters)
+
+            request(assertion).code shouldBe 200
+            request(assertion).code shouldBe 401
+            request(assertion + ("client_assertion" to "nonsense")).parse<Map<String, Any>>()["error"] shouldBe "invalid_client"
         }
     }
 
@@ -424,12 +473,14 @@ class ClientRegistrationIntegrationTest {
         clientId: String,
         algorithm: JWSAlgorithm,
         signer: JWSSigner,
+        jwtId: String? = null,
     ): Map<String, String> {
         val claims =
             JWTClaimsSet
                 .Builder()
                 .issuer(clientId)
                 .subject(clientId)
+                .jwtID(jwtId)
                 .audience(issuerUrl("default").toString())
                 .expirationTime(Date.from(Instant.now().plusSeconds(60)))
                 .build()

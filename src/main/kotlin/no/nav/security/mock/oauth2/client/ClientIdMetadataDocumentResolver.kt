@@ -12,6 +12,7 @@ private const val MAX_DOCUMENT_BYTES = 5 * 1024
 /** Resolves clients identified by a URL, as in draft-ietf-oauth-client-id-metadata-document-03. */
 internal class ClientIdMetadataDocumentResolver(
     private val fetcher: MetadataFetcher,
+    private val supportedGrants: Set<String> = SUPPORTED_GRANT_TYPES,
 ) {
     fun resolve(
         clientId: String,
@@ -57,7 +58,7 @@ internal class ClientIdMetadataDocumentResolver(
         val authMethods = authMethods(metadata)
 
         val declaredGrants = metadata.strings("grant_types").ifEmpty { listOf(GrantType.AUTHORIZATION_CODE.value) }
-        val grantTypes = declaredGrants.filter { it in SUPPORTED_GRANT_TYPES }
+        val grantTypes = declaredGrants.filter { it in supportedGrants }
         if (grantTypes.isEmpty()) throw UnusableDocument("none of the grant_types is supported")
         metadata["grant_types"] = grantTypes
         if (GrantType.AUTHORIZATION_CODE.value in grantTypes) {

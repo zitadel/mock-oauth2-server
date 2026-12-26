@@ -37,7 +37,7 @@ internal class ClientRegistrationEndpoint(
     }
 
     private fun register(request: OAuth2HttpRequest): OAuth2HttpResponse {
-        val metadata = registrationMetadata(request.jsonBody(), idTokenSigningAlgorithm())
+        val metadata = registrationMetadata(request.jsonBody(), idTokenSigningAlgorithm(), registry.grantTypes)
         val issuedAt = Instant.now()
         val client =
             client(UUID.randomUUID().toString(), metadata, secret = null)
@@ -61,7 +61,7 @@ internal class ClientRegistrationEndpoint(
         if ("client_secret" in body && body["client_secret"] != current.secret) {
             invalidClientMetadata("client_secret does not match")
         }
-        val metadata = registrationMetadata(body, idTokenSigningAlgorithm())
+        val metadata = registrationMetadata(body, idTokenSigningAlgorithm(), registry.grantTypes)
         val updated =
             client(current.id, metadata, current.secret)
                 .copy(registrationAccessToken = current.registrationAccessToken, issuedAt = current.issuedAt)

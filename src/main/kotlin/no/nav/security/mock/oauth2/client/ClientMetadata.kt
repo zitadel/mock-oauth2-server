@@ -18,6 +18,9 @@ internal val SUPPORTED_GRANT_TYPES: Set<String> =
         GrantType.PASSWORD,
     ).map { it.value }.toSet()
 
+internal fun supportedGrantTypes(deviceAuthorizationGrant: Boolean): Set<String> =
+    if (deviceAuthorizationGrant) SUPPORTED_GRANT_TYPES + GrantType.DEVICE_CODE.value else SUPPORTED_GRANT_TYPES
+
 private val stringFields =
     setOf(
         "application_type",
@@ -112,6 +115,7 @@ private fun Map<String, Any>.requireValidKeys() {
 internal fun registrationMetadata(
     input: Map<String, Any?>,
     idTokenSigningAlgorithm: JWSAlgorithm,
+    supportedGrants: Set<String> = SUPPORTED_GRANT_TYPES,
 ): Map<String, Any> {
     val metadata = knownClientMetadata(input)
     metadata.remove("token_endpoint_auth_methods_supported")
@@ -120,7 +124,7 @@ internal fun registrationMetadata(
     if (authMethod !in AuthMethod.all) invalidClientMetadata("unsupported token_endpoint_auth_method: $authMethod")
 
     val grantTypes = metadata.getOrPut("grant_types") { listOf(GrantType.AUTHORIZATION_CODE.value) }.let { metadata.strings("grant_types") }
-    val unsupportedGrants = grantTypes - SUPPORTED_GRANT_TYPES
+    val unsupportedGrants = grantTypes - supportedGrants
     if (unsupportedGrants.isNotEmpty()) invalidClientMetadata("unsupported grant_types: ${unsupportedGrants.joinToString(" ")}")
 
     val codeFlow = GrantType.AUTHORIZATION_CODE.value in grantTypes
