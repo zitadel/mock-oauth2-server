@@ -45,6 +45,8 @@ data class OAuth2Config
         val dynamicClientRegistration: Boolean = false,
         val clientIdMetadataDocument: Boolean = false,
         val clientMetadataAllowLoopback: Boolean = false,
+        val pushedAuthorizationRequests: Boolean = false,
+        val pushedAuthorizationRequestExpiry: Long = DEFAULT_PUSHED_AUTHORIZATION_REQUEST_EXPIRY,
     ) {
         init {
             require(refreshTokenExpiry >= 0) { "refreshTokenExpiry must be 0 (no expiry) or a number of seconds, was $refreshTokenExpiry" }
@@ -53,6 +55,9 @@ data class OAuth2Config
                 "authorizationCodeLimit must be 0 (no limit) or a positive number, was $authorizationCodeLimit"
             }
             require(dpop || !dpopRequireNonce) { "dpopRequireNonce requires dpop to be enabled" }
+            require(pushedAuthorizationRequestExpiry > 0) {
+                "pushedAuthorizationRequestExpiry must be a positive number of seconds, was $pushedAuthorizationRequestExpiry"
+            }
         }
 
         internal class OAuth2TokenProviderDeserializer : ValueDeserializer<OAuth2TokenProvider>() {
@@ -142,6 +147,7 @@ data class OAuth2Config
             const val DEFAULT_REFRESH_TOKEN_EXPIRY: Long = 24 * 60 * 60
             const val DEFAULT_REFRESH_TOKEN_LIMIT: Int = 10_000
             const val DEFAULT_AUTHORIZATION_CODE_LIMIT: Int = 10_000
+            const val DEFAULT_PUSHED_AUTHORIZATION_REQUEST_EXPIRY: Long = 600
 
             fun fromJson(json: String): OAuth2Config = jacksonObjectMapper().readValue(json)
         }
