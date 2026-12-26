@@ -61,6 +61,7 @@ class ClientIdMetadataDocumentIntegrationTest {
                 it["client_id_metadata_document_supported"] shouldBe true
                 it["authorization_response_iss_parameter_supported"] shouldBe true
                 it["registration_endpoint"] shouldBe null
+                it["token_endpoint_auth_methods_supported"] shouldBe listOf("none", "client_secret_basic", "client_secret_post", "private_key_jwt")
             }
         }
         withMockOAuth2Server {

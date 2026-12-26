@@ -109,6 +109,8 @@ class ClientRegistrationIntegrationTest {
         {"grant_types":["client_credentials"],"id_token_signed_response_alg":"none"} | invalid_client_metadata
         {"grant_types":["client_credentials"],"userinfo_signed_response_alg":"RS256"} | invalid_client_metadata
         {"grant_types":["client_credentials"],"initiate_login_uri":"http://a.example"} | invalid_client_metadata
+        {"grant_types":["client_credentials"],"token_endpoint_auth_method":"private_key_jwt","token_endpoint_auth_signing_alg":"HS256","jwks":{"keys":[{"kty":"RSA","e":"AQAB","n":"sXchDaQebHnPiGvyDOAT4saGEUetSyo9MKLOoWFsueri23bOdgWp4Dy1WlUzewbgBHod5pcM9H95GQRV3JDXboIRROSBigeC5yjU1hGzHHyXss8UDprecbAYxknTcQkhslANGRUZmdTOQ5qTRsLAt6BTYuyvVRdhS8exSZEy_c4gs_7svlJJQ4H9_NxsiIoLwAEk7-Q3UXERGYw_75IDrGA84-lA_-Ct4eTlXHBIY2EaV7t7LjJaynVJCpkv4LKjTTAumiGUIuQhrNhZLuF_RJLqHpM2kgWFLU7-VTdL1VbC2tejvcI2BlMkEpk1BzBZI0KQB0GaDWFLN-aEAw3vRw"}]}} | invalid_client_metadata
+        {"grant_types":["client_credentials"],"token_endpoint_auth_method":"client_secret_jwt","token_endpoint_auth_signing_alg":"RS256"} | invalid_client_metadata
         [] | invalid_client_metadata""",
     )
     fun `invalid client metadata should be rejected`(

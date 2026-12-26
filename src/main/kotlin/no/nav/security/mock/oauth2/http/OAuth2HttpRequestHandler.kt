@@ -29,9 +29,11 @@ import no.nav.security.mock.oauth2.OAuth2Exception
 import no.nav.security.mock.oauth2.authzen.AuthZenRequestIdInterceptor
 import no.nav.security.mock.oauth2.authzen.authZen
 import no.nav.security.mock.oauth2.client.AuthMethod
+import no.nav.security.mock.oauth2.client.CLIENT_ASSERTION_ALGORITHMS
 import no.nav.security.mock.oauth2.client.ClientAuthenticator
 import no.nav.security.mock.oauth2.client.ClientRegistrationEndpoint
 import no.nav.security.mock.oauth2.client.ClientRegistry
+import no.nav.security.mock.oauth2.client.SECRET_ASSERTION_ALGORITHMS
 import no.nav.security.mock.oauth2.client.toRegistrationEndpointUrl
 import no.nav.security.mock.oauth2.clientauth.CLIENT_ASSERTION_SIGNING_ALGORITHMS
 import no.nav.security.mock.oauth2.clientauth.ClientAssertionValidator
@@ -151,8 +153,6 @@ private fun AuthorizationRequest.requireWellFormedDpopKey() {
 
 private fun AuthorizationRequest.loginRequired(issuer: Issuer?) =
     AuthenticationErrorResponse(redirectionURI, OIDCError.LOGIN_REQUIRED, state, issuer, impliedResponseMode())
-
-private val CLIENT_ASSERTION_ALGORITHMS = listOf("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512")
 
 class OAuth2HttpRequestHandler(
     private val config: OAuth2Config,
@@ -387,15 +387,16 @@ class OAuth2HttpRequestHandler(
     private fun WellKnown.withClientMetadata(request: OAuth2HttpRequest): WellKnown {
         if (!clientRegistry.enabled) return this
         val registration = config.dynamicClientRegistration
+        // clients that are not known may keep sending a secret
         return copy(
             registrationEndpoint =
                 request.url
                     .toRegistrationEndpointUrl(request.url.toIssuerUrl())
                     .toString()
                     .takeIf { registration },
-            tokenEndpointAuthMethodsSupported = if (registration) AuthMethod.all else AuthMethod.keyBased.toList(),
+            tokenEndpointAuthMethodsSupported = if (registration) AuthMethod.all else AuthMethod.all - AuthMethod.CLIENT_SECRET_JWT,
             tokenEndpointAuthSigningAlgValuesSupported =
-                if (registration) listOf("HS256", "HS384", "HS512") + CLIENT_ASSERTION_ALGORITHMS else CLIENT_ASSERTION_ALGORITHMS,
+                if (registration) SECRET_ASSERTION_ALGORITHMS + CLIENT_ASSERTION_ALGORITHMS else CLIENT_ASSERTION_ALGORITHMS,
             clientIdMetadataDocumentSupported = true.takeIf { config.clientIdMetadataDocument },
             authorizationResponseIssParameterSupported =
                 true.takeIf { config.authorizationResponseIssuer || config.clientIdMetadataDocument },
