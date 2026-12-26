@@ -1,11 +1,38 @@
 package no.nav.security.mock.oauth2.client
 
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.longs.shouldBeLessThan
 import io.kotest.matchers.shouldBe
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import java.io.IOException
 import java.net.InetAddress
+import java.util.concurrent.TimeUnit
 
 internal class MetadataFetcherTest {
+    @Test
+    fun `a body that stalls after the headers should time out`() {
+        val server =
+            MockWebServer().apply {
+                enqueue(
+                    MockResponse()
+                        .setHeader("Content-Type", "application/json")
+                        .setBody("{}")
+                        .setBodyDelay(20, TimeUnit.SECONDS),
+                )
+                start()
+            }
+        val started = System.nanoTime()
+
+        shouldThrow<IOException> { MetadataFetcher(allowLoopback = true).fetch("http://localhost:${server.port}/client.json", 1024) }
+
+        TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started) shouldBeLessThan 15
+        runCatching { server.shutdown() }
+    }
+
     @ParameterizedTest
     @CsvSource(
         "127.0.0.1, true",

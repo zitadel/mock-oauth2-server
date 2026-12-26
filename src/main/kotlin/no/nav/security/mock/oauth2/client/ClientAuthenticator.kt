@@ -29,6 +29,7 @@ private const val CLOCK_SKEW_SECONDS = 60L
 /** Holds token and revocation requests of a known client to the authentication method and grant types of its metadata. */
 internal class ClientAuthenticator(
     private val registry: ClientRegistry,
+    private val now: () -> Instant,
 ) {
     fun authenticate(
         request: OAuth2HttpRequest,
@@ -119,8 +120,12 @@ internal class ClientAuthenticator(
         val expiry = claims.expirationTime?.toInstant()
         if (claims.issuer != id || claims.subject != id) invalidClient("client_assertion iss and sub must be the client_id")
         if (claims.audience.size != 1 || claims.audience.first() !in audiences) invalidClient("invalid client_assertion audience")
-        if (expiry == null || expiry.isBefore(Instant.now().minusSeconds(CLOCK_SKEW_SECONDS))) {
+        val time = now()
+        if (expiry == null || expiry.isBefore(time.minusSeconds(CLOCK_SKEW_SECONDS))) {
             invalidClient("client_assertion is expired")
+        }
+        if (claims.notBeforeTime?.toInstant()?.isAfter(time.plusSeconds(CLOCK_SKEW_SECONDS)) == true) {
+            invalidClient("client_assertion is not valid yet")
         }
     }
 }

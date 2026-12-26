@@ -9,6 +9,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -51,10 +52,10 @@ internal class MetadataFetcher(
             client
                 .sendAsync(request, HttpResponse.BodyHandlers.ofInputStream())
                 .await()
-        return response.body().use { body -> response.readJson(body, maxBytes) }
+        return response.body().use { body -> body.closedOnTimeout { response.readJson(body, maxBytes) } }
     }
 
-    private fun java.util.concurrent.CompletableFuture<HttpResponse<InputStream>>.await(): HttpResponse<InputStream> =
+    private fun CompletableFuture<HttpResponse<InputStream>>.await(): HttpResponse<InputStream> =
         try {
             get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
         } catch (e: ExecutionException) {
@@ -63,6 +64,15 @@ internal class MetadataFetcher(
             cancel(true)
             throw IOException("timed out", e)
         }
+
+    // the request timeout ends with the response headers, so a body that stalls is closed to unblock the read
+    private fun InputStream.closedOnTimeout(read: () -> String): String {
+        val deadline = CompletableFuture<Unit>()
+        deadline.orTimeout(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).whenComplete { _, timeout -> if (timeout != null) close() }
+        val result = runCatching(read)
+        if (!deadline.complete(Unit)) throw IOException("timed out")
+        return result.getOrThrow()
+    }
 
     private fun HttpResponse<InputStream>.readJson(
         body: InputStream,

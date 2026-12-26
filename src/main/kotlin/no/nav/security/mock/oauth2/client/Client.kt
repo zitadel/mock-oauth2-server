@@ -37,8 +37,9 @@ internal data class Client(
 
     private fun mayUseAnyLoopbackPort() = fromMetadataDocument || metadata["application_type"] == "native"
 
-    private fun URI.withoutLoopbackPort(): URI? =
-        if (scheme == "http" && isLoopbackHost(host)) URI(scheme, rawUserInfo, host, -1, path, query, fragment) else null
+    // the raw components, so that an encoded delimiter does not compare equal to a literal one
+    private fun URI.withoutLoopbackPort(): List<String?>? =
+        if (scheme == "http" && isLoopbackHost(host)) listOf(rawUserInfo, host, rawPath, rawQuery, rawFragment) else null
 }
 
 internal fun isLoopbackHost(host: String?): Boolean = host == "localhost" || host == "127.0.0.1" || host == "[::1]"

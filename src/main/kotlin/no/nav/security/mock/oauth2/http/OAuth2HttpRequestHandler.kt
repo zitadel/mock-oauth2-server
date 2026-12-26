@@ -153,7 +153,7 @@ class OAuth2HttpRequestHandler(
         )
 
     private val clientRegistry = ClientRegistry(config)
-    private val clientAuthenticator = ClientAuthenticator(clientRegistry)
+    private val clientAuthenticator = ClientAuthenticator(clientRegistry, config.tokenProvider::now)
     private val clientRegistration =
         ClientRegistrationEndpoint(clientRegistry, refreshTokenManager) { config.tokenProvider.getAlgorithm() }
 
