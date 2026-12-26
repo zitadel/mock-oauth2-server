@@ -77,6 +77,7 @@ import no.nav.security.mock.oauth2.missingParameter
 import no.nav.security.mock.oauth2.par.PushedAuthorizationRequestStore
 import no.nav.security.mock.oauth2.requestNotSupported
 import no.nav.security.mock.oauth2.requestUriNotSupported
+import no.nav.security.mock.oauth2.requestobject.RequestObjectVerifier
 import no.nav.security.mock.oauth2.token.DefaultOAuth2TokenCallback
 import no.nav.security.mock.oauth2.token.OAuth2TokenCallback
 import no.nav.security.mock.oauth2.unsupportedGrantType
@@ -162,6 +163,11 @@ class OAuth2HttpRequestHandler(
 
     private val dpop: DPoP? = if (config.dpop) DPoP(config.dpopRequireNonce) else null
 
+    private val requestObjectVerifier =
+        config.requestObjectKeys
+            .takeIf { it.isNotEmpty() }
+            ?.let { RequestObjectVerifier(it, config.tokenProvider::now) }
+
     private val grantHandlers: Map<GrantType, GrantHandler> =
         mapOf(
             AUTHORIZATION_CODE to
@@ -242,11 +248,13 @@ class OAuth2HttpRequestHandler(
             OAuth2Error.REQUEST_NOT_SUPPORTED,
             OAuth2Error.REQUEST_URI_NOT_SUPPORTED,
             OAuth2Error.INVALID_REQUEST_URI,
+            OAuth2Error.INVALID_REQUEST_OBJECT,
         ).map { it.code }
 
     private fun OAuth2HttpRequest.authorizationErrorResponse(errorObject: ErrorObject): OAuth2HttpResponse? {
         if (!url.isAuthorizationEndpointUrl() || errorObject.code !in authorizationErrorCodes) return null
-        val effectiveRequest = runCatching { withPushedParameters() }.getOrDefault(this)
+        val pushedRequest = runCatching { withPushedParameters() }.getOrDefault(this)
+        val effectiveRequest = runCatching { pushedRequest.withRequestObjectParameters() }.getOrDefault(pushedRequest)
         val parseResult = runCatching { effectiveRequest.asAuthorizationRequest() }
         val authRequest = parseResult.getOrNull()
         val parseException = parseResult.exceptionOrNull() as? ParseException
@@ -329,6 +337,9 @@ class OAuth2HttpRequestHandler(
                                 .toPushedAuthorizationRequestUrl()
                                 .toString()
                                 .takeIf { config.pushedAuthorizationRequests },
+                        requestParameterSupported = requestObjectVerifier?.let { true },
+                        requestObjectSigningAlgValuesSupported =
+                            requestObjectVerifier?.let { RequestObjectVerifier.SIGNING_ALGORITHMS.map { algorithm -> algorithm.name } },
                     ).withClientMetadata(it),
             )
         }
@@ -367,7 +378,7 @@ class OAuth2HttpRequestHandler(
                 if (it.isFormPostedAuthorizationRequest()) {
                     authorize(it, authorizationCodeHandler)
                 } else {
-                    val authRequest = it.withPushedParameters().asValidRegisteredAuthorizationRequest()
+                    val authRequest = it.withPushedParameters().withRequestObjectParameters().asValidRegisteredAuthorizationRequest()
                     if (config.dpop) authRequest.requireWellFormedDpopKey()
                     val login: Login = loginRequestHandler.loginSubmit(it)
                     it.consumeRequestUri()
@@ -380,7 +391,7 @@ class OAuth2HttpRequestHandler(
         request: OAuth2HttpRequest,
         authorizationCodeHandler: AuthorizationCodeHandler,
     ): OAuth2HttpResponse {
-        val authRequest = request.withPushedParameters().asValidRegisteredAuthorizationRequest()
+        val authRequest = request.withPushedParameters().withRequestObjectParameters().asValidRegisteredAuthorizationRequest()
         if (config.dpop) authRequest.requireWellFormedDpopKey()
         return when {
             config.interactiveLogin && authRequest.isPromptNone() -> {
@@ -463,6 +474,27 @@ class OAuth2HttpRequestHandler(
     private fun OAuth2HttpRequest.consumeRequestUri() {
         val requestUri = pushedRequestUri() ?: return
         pushedAuthorizationRequestStore.consume(requestUri) ?: invalidRequestUri()
+    }
+
+    /**
+     * Replaces every parameter of an authorization request that has a request object with the ones signed by the client.
+     */
+    private fun OAuth2HttpRequest.withRequestObjectParameters(): OAuth2HttpRequest {
+        val verifier = requestObjectVerifier ?: return this
+        val parameters = authorizationRequestUrl()
+        val requestObject = parameters.queryParameter("request")?.takeIf { it.isNotBlank() } ?: return this
+        if (!parameters.queryParameter("request_uri").isNullOrBlank()) requestUriNotSupported()
+        val clientId = parameters.queryParameter("client_id") ?: missingParameter("client_id")
+        val signedUrl =
+            originalUrl
+                .newBuilder()
+                .query(null)
+                .apply {
+                    verifier
+                        .parameters(requestObject, clientId, url.toIssuerUrl().toString())
+                        .forEach { (name, values) -> values.forEach { addQueryParameter(name, it) } }
+                }.build()
+        return copy(method = "GET", originalUrl = signedUrl, body = null)
     }
 
     private fun Route.Builder.endSession() =

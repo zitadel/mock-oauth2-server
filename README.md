@@ -627,6 +627,20 @@ curl -X POST "http://localhost:8080/default/pushed-authorization-request" \
 
 The client identifies itself in the same way as at the revocation endpoint, and the pushed request is checked like an authorization request. A `request_uri` belongs to the client and issuer that pushed it, expires, and is used up when a code (or `login_required`) is returned, so reloading the login page works. Only the pushed parameters are used; other parameters sent to `/authorize` are ignored. Any other `request_uri` is still refused. Pushing a signed request object (`request`) is not supported, and pushing is never required.
 
+### Signed authorization requests
+
+Register a client's public keys to let it send its authorization parameters as a signed JWT in the `request` parameter ([RFC 9101](https://www.rfc-editor.org/rfc/rfc9101)), either with `OAuth2Config(requestObjectKeys = mapOf("myclient" to jwkSet))` or in `JSON_CONFIG`:
+
+```json
+{
+  "requestObjectKeys": {
+    "myclient": { "keys": [ { "kty": "EC", "crv": "P-256", "kid": "k1", "x": "...", "y": "..." } ] }
+  }
+}
+```
+
+The client then sends the user to `/{issuerId}/authorize?client_id=myclient&request=<JWT>`, and the discovery documents list `request_parameter_supported` and `request_object_signing_alg_values_supported`. The JWT must be signed with a registered key using an RSA or EC algorithm and contain the same `client_id`. If present, `iss` must be the `client_id`, `aud` must contain the issuer URL, `exp` and `nbf` must be current (60 seconds of clock skew are allowed, measured on the token provider's clock) and `typ` must be `oauth-authz-req+jwt` or `JWT`. Only the parameters inside the JWT are used; other parameters sent to `/authorize` are ignored. A request object that fails these checks gets `invalid_request_object`. Unsigned and encrypted request objects are not accepted, neither is `request_uri`, and signing is never required.
+
 ### Debugger
 
 Point your browser to `http://localhost:8080/default/debugger` to open the OAuth2 client debugger. It implements the Authorization Code Flow and lets you inspect request parameters and token responses interactively. When the authorize endpoint sends an error to the debugger, the error page shows `error`, `error_description`, `error_uri` and `state`.
@@ -668,6 +682,7 @@ When neither `JSON_CONFIG` nor `JSON_CONFIG_PATH` is set, the server looks for a
 | `clientMetadataAllowLoopback` | `true` or `false`. Lets metadata documents and `jwks_uri` be fetched from loopback addresses, over `http` too. Default `false`. |
 | `pushedAuthorizationRequests` | `true` or `false`. When `true`, clients can push authorization requests to `/{issuerId}/pushed-authorization-request` ([RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)), see [Pushed authorization requests](#pushed-authorization-requests). Default `false`. |
 | `pushedAuthorizationRequestExpiry` | Seconds a `request_uri` from the pushed authorization request endpoint stays valid, measured on the token provider's clock. Default `600`. Must be positive. |
+| `requestObjectKeys` | The public keys of clients that send signed request objects ([RFC 9101](https://www.rfc-editor.org/rfc/rfc9101)), as a map from `client_id` to a JWK set, see [Signed authorization requests](#signed-authorization-requests). Empty by default, which keeps the `request` parameter unsupported. |
 | `httpServer`         | The HTTP server implementation to use: `NettyWrapper` (default) or `MockWebServerWrapper`, which keeps every request in memory for `takeRequest()`. Can also be a JSON object with HTTPS enabled, for either type: `{"type": "NettyWrapper", "ssl": {...}}`. In a JVM test, `OAuth2Config` defaults to `MockWebServerWrapper`. |
 | `tokenCallbacks`     | A list of [`RequestMappingTokenCallback`](src/main/kotlin/no/nav/security/mock/oauth2/token/OAuth2TokenCallback.kt) objects that define which claims to return based on request parameters.                                                                                       |
 
@@ -765,7 +780,7 @@ The mock rejects invalid requests like a real authorization server, so your test
 
 | Endpoint | Checks like a real server | Does not check |
 |---|---|---|
-| Authorize | request parameters, `redirect_uri` format, PKCE method | whether `client_id` and `redirect_uri` are registered |
+| Authorize | request parameters, `redirect_uri` format, PKCE method, and the signature and claims of a `request` object from a client in `requestObjectKeys` | whether `client_id` and `redirect_uri` are registered |
 | Token | authorization codes, PKCE, refresh tokens, client authentication | client secrets, `client_assertion` signatures, the `assertion` and `subject_token` in the JWT Bearer and Token Exchange grants, the username and password in the password grant |
 | UserInfo | the bearer token's signature, issuer and expiry | whether the access token was revoked |
 | Introspect | that the request is authenticated, and the token's signature, issuer and expiry | the client credentials, whether the access token was revoked |

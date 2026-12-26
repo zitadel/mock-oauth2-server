@@ -1,5 +1,7 @@
 package no.nav.security.mock.oauth2.e2e
 
+import com.nimbusds.jose.jwk.JWKSet
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import io.kotest.assertions.asClue
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
@@ -75,6 +77,24 @@ class WellKnownIntegrationTest {
             listOf(wellKnownUrl("default"), oauth2AuthorizationServerMetadataUrl("default")).forEach { url ->
                 client.get(url).parse<Map<String, Any>>()["pushed_authorization_request_endpoint"] shouldBe
                     pushedAuthorizationRequestUrl("default").toString()
+            }
+        }
+    }
+
+    @Test
+    fun `well-known should advertise request object support only when client keys are registered`() {
+        withMockOAuth2Server {
+            client.get(wellKnownUrl("default")).parse<WellKnown>().asClue {
+                it.requestParameterSupported shouldBe null
+                it.requestObjectSigningAlgValuesSupported shouldBe null
+            }
+        }
+        val key = RSAKeyGenerator(2048).generate().toPublicJWK()
+        withMockOAuth2Server(OAuth2Config(requestObjectKeys = mapOf("client1" to JWKSet(key)))) {
+            client.get(wellKnownUrl("default")).parse<Map<String, Any>>().asClue {
+                it["request_parameter_supported"] shouldBe true
+                it["request_object_signing_alg_values_supported"] shouldBe
+                    listOf("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384")
             }
         }
     }

@@ -100,6 +100,12 @@ data class WellKnown(
     @JsonProperty("pushed_authorization_request_endpoint")
     @get:JsonInclude(JsonInclude.Include.NON_NULL)
     val pushedAuthorizationRequestEndpoint: String? = null,
+    @JsonProperty("request_parameter_supported")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val requestParameterSupported: Boolean? = null,
+    @JsonProperty("request_object_signing_alg_values_supported")
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val requestObjectSigningAlgValuesSupported: List<String>? = null,
     @JsonProperty("scopes_supported")
     val scopesSupported: List<String> = listOf("openid"),
     @JsonProperty("claims_supported")

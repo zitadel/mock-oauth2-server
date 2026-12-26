@@ -2,6 +2,7 @@ package no.nav.security.mock.oauth2
 
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.jwk.JWK
+import com.nimbusds.jose.jwk.JWKSet
 import no.nav.security.mock.oauth2.authzen.AuthZenConfig
 import no.nav.security.mock.oauth2.http.MockWebServerWrapper
 import no.nav.security.mock.oauth2.http.NettyWrapper
@@ -47,6 +48,8 @@ data class OAuth2Config
         val clientMetadataAllowLoopback: Boolean = false,
         val pushedAuthorizationRequests: Boolean = false,
         val pushedAuthorizationRequestExpiry: Long = DEFAULT_PUSHED_AUTHORIZATION_REQUEST_EXPIRY,
+        @JsonDeserialize(contentUsing = JWKSetDeserializer::class)
+        val requestObjectKeys: Map<String, JWKSet> = emptyMap(),
     ) {
         init {
             require(refreshTokenExpiry >= 0) { "refreshTokenExpiry must be 0 (no expiry) or a number of seconds, was $refreshTokenExpiry" }
@@ -57,6 +60,16 @@ data class OAuth2Config
             require(dpop || !dpopRequireNonce) { "dpopRequireNonce requires dpop to be enabled" }
             require(pushedAuthorizationRequestExpiry > 0) {
                 "pushedAuthorizationRequestExpiry must be a positive number of seconds, was $pushedAuthorizationRequestExpiry"
+            }
+        }
+
+        internal class JWKSetDeserializer : ValueDeserializer<JWKSet>() {
+            override fun deserialize(
+                p: JsonParser,
+                ctxt: DeserializationContext,
+            ): JWKSet {
+                val node: JsonNode = p.readValueAsTree()
+                return JWKSet.parse(node.toString())
             }
         }
 
