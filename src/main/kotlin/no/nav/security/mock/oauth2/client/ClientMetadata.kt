@@ -18,6 +18,9 @@ internal val SUPPORTED_GRANT_TYPES: Set<String> =
         GrantType.PASSWORD,
     ).map { it.value }.toSet()
 
+internal val CLIENT_ASSERTION_ALGORITHMS = listOf("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512")
+internal val SECRET_ASSERTION_ALGORITHMS = listOf("HS256", "HS384", "HS512")
+
 private val stringFields =
     setOf(
         "application_type",
@@ -135,6 +138,17 @@ internal fun registrationMetadata(
     }
     if (authMethod == AuthMethod.PRIVATE_KEY_JWT && "jwks" !in metadata && "jwks_uri" !in metadata) {
         invalidClientMetadata("private_key_jwt requires jwks or jwks_uri")
+    }
+
+    val signingAlgorithms =
+        when (authMethod) {
+            AuthMethod.PRIVATE_KEY_JWT -> CLIENT_ASSERTION_ALGORITHMS
+            AuthMethod.CLIENT_SECRET_JWT -> SECRET_ASSERTION_ALGORITHMS
+            else -> null
+        }
+    val signingAlgorithm = metadata["token_endpoint_auth_signing_alg"]
+    if (signingAlgorithm != null && signingAlgorithms != null && signingAlgorithm !in signingAlgorithms) {
+        invalidClientMetadata("token_endpoint_auth_signing_alg cannot be used with $authMethod")
     }
 
     val applicationType = metadata.getOrPut("application_type") { "web" } as String
