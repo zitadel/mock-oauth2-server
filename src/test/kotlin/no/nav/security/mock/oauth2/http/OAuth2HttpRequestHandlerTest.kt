@@ -4,6 +4,7 @@ import com.nimbusds.jose.jwk.JWKSet
 import io.kotest.assertions.asClue
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import no.nav.security.mock.oauth2.OAuth2Config
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.AUTHORIZATION
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.DEBUGGER
@@ -90,6 +91,30 @@ internal class OAuth2HttpRequestHandlerTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["query", "form_post"])
+    fun `authorization error response should identify the issuer`(responseMode: String) {
+        val url = "http://localhost/issuer1$AUTHORIZATION_WITH_PARAMS&response_mode=$responseMode&request=unsupported".toHttpUrl()
+
+        issuerServer.invoke(OAuth2HttpRequest(Headers.headersOf(), "GET", url)).asClue {
+            if (responseMode == "form_post") {
+                it.body shouldContain """name="iss" value="http://localhost/issuer1""""
+            } else {
+                checkNotNull(it.headers["Location"]).toHttpUrl().queryParameter("iss") shouldBe "http://localhost/issuer1"
+            }
+        }
+    }
+
+    @Test
+    fun `login submit response should identify the issuer`() {
+        val url = "http://localhost/issuer1$AUTHORIZATION_WITH_PARAMS".toHttpUrl()
+        val headers = Headers.headersOf("Content-Type", "application/x-www-form-urlencoded")
+
+        issuerServer.invoke(OAuth2HttpRequest(headers, "POST", url, "username=foo")).asClue {
+            checkNotNull(it.headers["Location"]).toHttpUrl().queryParameter("iss") shouldBe "http://localhost/issuer1"
+        }
+    }
+
     @Test
     fun `discovery document should announce the issuer in authorization responses`() {
         val url = "http://localhost/issuer1$OIDC_WELL_KNOWN".toHttpUrl()
@@ -135,6 +160,15 @@ internal class OAuth2HttpRequestHandlerTest {
         "http://localhost/issuer1$path".toHttpUrl(),
         "$parameters&client_assertion_type=${ClientAssertionType.JWT_BEARER}&client_assertion=$assertion",
     )
+
+    @Test
+    fun `discovery document should not announce the issuer in authorization responses unless configured`() {
+        val url = "http://localhost/issuer1$OIDC_WELL_KNOWN".toHttpUrl()
+
+        authServer.invoke(OAuth2HttpRequest(Headers.headersOf(), "GET", url)).asClue {
+            it.body shouldNotContain "authorization_response_iss_parameter_supported"
+        }
+    }
 
     companion object {
         private val issuerServer = OAuth2HttpRequestHandler(OAuth2Config(authorizationResponseIssuer = true)).authorizationServer
