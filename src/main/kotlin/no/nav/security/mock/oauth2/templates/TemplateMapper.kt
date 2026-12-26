@@ -79,6 +79,26 @@ class TemplateMapper(
         )
     }
 
+    fun deviceVerificationHtml(
+        usernameRequired: Boolean,
+        userCode: String? = null,
+        clientId: String? = null,
+        scope: String? = null,
+        message: String? = null,
+    ): String =
+        asString(
+            HtmlContent(
+                "device_verification.ftl",
+                mapOf(
+                    "username_required" to usernameRequired,
+                    "user_code" to userCode,
+                    "client_id" to clientId,
+                    "scope" to scope,
+                    "message" to message,
+                ),
+            ),
+        )
+
     fun authorizationCodeResponseHtml(
         redirectUri: String,
         code: String,

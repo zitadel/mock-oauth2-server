@@ -6,6 +6,7 @@ import com.nimbusds.oauth2.sdk.GeneralException
 import com.nimbusds.oauth2.sdk.GrantType
 import com.nimbusds.oauth2.sdk.GrantType.AUTHORIZATION_CODE
 import com.nimbusds.oauth2.sdk.GrantType.CLIENT_CREDENTIALS
+import com.nimbusds.oauth2.sdk.GrantType.DEVICE_CODE
 import com.nimbusds.oauth2.sdk.GrantType.JWT_BEARER
 import com.nimbusds.oauth2.sdk.GrantType.PASSWORD
 import com.nimbusds.oauth2.sdk.GrantType.REFRESH_TOKEN
@@ -25,6 +26,7 @@ import io.netty.handler.codec.http.HttpHeaderNames
 import no.nav.security.mock.oauth2.OAuth2Config
 import no.nav.security.mock.oauth2.OAuth2Exception
 import no.nav.security.mock.oauth2.debugger.DebuggerRequestHandler
+import no.nav.security.mock.oauth2.device.deviceAuthorization
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.AUTHORIZATION
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.END_SESSION
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.JWKS
@@ -42,10 +44,13 @@ import no.nav.security.mock.oauth2.extensions.requireAbsoluteRedirectUri
 import no.nav.security.mock.oauth2.extensions.requireSupportedCodeChallengeMethod
 import no.nav.security.mock.oauth2.extensions.requireSupportedResponseMode
 import no.nav.security.mock.oauth2.extensions.requireSupportedResponseType
+import no.nav.security.mock.oauth2.extensions.toDeviceAuthorizationEndpointUrl
 import no.nav.security.mock.oauth2.extensions.toIssuerUrl
 import no.nav.security.mock.oauth2.extensions.urlDecode
 import no.nav.security.mock.oauth2.grant.AuthorizationCodeHandler
 import no.nav.security.mock.oauth2.grant.ClientCredentialsGrantHandler
+import no.nav.security.mock.oauth2.grant.DeviceAuthorizationManager
+import no.nav.security.mock.oauth2.grant.DeviceCodeGrantHandler
 import no.nav.security.mock.oauth2.grant.GrantHandler
 import no.nav.security.mock.oauth2.grant.JwtBearerGrantHandler
 import no.nav.security.mock.oauth2.grant.PasswordGrantHandler
@@ -75,7 +80,7 @@ import java.util.concurrent.LinkedBlockingQueue
 
 private val log = KotlinLogging.logger {}
 
-private val grantsThatTakeEnqueuedCallbackAfterValidation = setOf(AUTHORIZATION_CODE, REFRESH_TOKEN)
+private val grantsThatTakeEnqueuedCallbackAfterValidation = setOf(AUTHORIZATION_CODE, REFRESH_TOKEN, DEVICE_CODE)
 
 private fun URI.isHttp() = scheme?.lowercase() in setOf("http", "https")
 
@@ -126,6 +131,20 @@ class OAuth2HttpRequestHandler(
             now = config.tokenProvider::now,
         )
 
+    private val deviceAuthorizationManager =
+        DeviceAuthorizationManager(
+            lifetime = Duration.ofSeconds(config.deviceCodeExpiry),
+            pollingInterval = Duration.ofSeconds(config.devicePollingInterval),
+            now = config.tokenProvider::now,
+        )
+
+    private val deviceCodeGrantHandlers: Map<GrantType, GrantHandler> =
+        if (config.deviceAuthorizationGrant) {
+            mapOf(DEVICE_CODE to DeviceCodeGrantHandler(config.tokenProvider, refreshTokenManager, deviceAuthorizationManager, ::pollTokenCallback))
+        } else {
+            emptyMap()
+        }
+
     private val grantHandlers: Map<GrantType, GrantHandler> =
         mapOf(
             AUTHORIZATION_CODE to
@@ -141,7 +160,7 @@ class OAuth2HttpRequestHandler(
             REFRESH_TOKEN to
                 RefreshTokenGrantHandler(config.tokenProvider, refreshTokenManager, config.rotateRefreshToken, ::pollTokenCallback),
             PASSWORD to PasswordGrantHandler(config.tokenProvider),
-        )
+        ) + deviceCodeGrantHandlers
 
     private val exceptionHandler: ExceptionHandler = { request, error ->
         val msg = ErrorObject.removeIllegalChars(error.message.orEmpty())
@@ -233,6 +252,9 @@ class OAuth2HttpRequestHandler(
             jwks()
             authorization()
             token()
+            if (config.deviceAuthorizationGrant) {
+                deviceAuthorization(config, deviceAuthorizationManager) { it.identifiedClientIdOrFail() }
+            }
             endSession()
             revocation(refreshTokenManager)
             userInfo(config.tokenProvider)
@@ -248,10 +270,19 @@ class OAuth2HttpRequestHandler(
     private fun Route.Builder.wellKnown() =
         get(OIDC_WELL_KNOWN, OAUTH2_WELL_KNOWN) {
             log.debug { "returning well-known json data for url=${it.url}" }
-            json(
+            val wellKnown =
                 it.toWellKnown().copy(
                     idTokenSigningAlgValuesSupported = listOf(config.tokenProvider.getAlgorithm().name),
-                ),
+                )
+            json(
+                if (config.deviceAuthorizationGrant) {
+                    wellKnown.copy(
+                        deviceAuthorizationEndpoint = it.url.toDeviceAuthorizationEndpointUrl().toString(),
+                        grantTypesSupported = grantHandlers.keys.map(GrantType::getValue).sorted(),
+                    )
+                } else {
+                    wellKnown
+                },
             )
         }
 

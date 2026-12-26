@@ -5,6 +5,8 @@ import no.nav.security.mock.oauth2.OAuth2Exception
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.AUTHORIZATION
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.DEBUGGER
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.DEBUGGER_CALLBACK
+import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.DEVICE_AUTHORIZATION
+import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.DEVICE_VERIFICATION
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.END_SESSION
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.INTROSPECT
 import no.nav.security.mock.oauth2.extensions.OAuth2Endpoints.JWKS
@@ -27,6 +29,8 @@ object OAuth2Endpoints {
     const val INTROSPECT = "/introspect"
     const val DEBUGGER = "/debugger"
     const val DEBUGGER_CALLBACK = "/debugger/callback"
+    const val DEVICE_AUTHORIZATION = "/device_authorization"
+    const val DEVICE_VERIFICATION = "/device_verification"
 
     val all =
         listOf(
@@ -41,6 +45,8 @@ object OAuth2Endpoints {
             INTROSPECT,
             DEBUGGER,
             DEBUGGER_CALLBACK,
+            DEVICE_AUTHORIZATION,
+            DEVICE_VERIFICATION,
         )
 }
 
@@ -85,6 +91,10 @@ fun HttpUrl.toIntrospectUrl(): HttpUrl = issuer(INTROSPECT)
 fun HttpUrl.toDebuggerUrl(): HttpUrl = issuer(DEBUGGER)
 
 fun HttpUrl.toDebuggerCallbackUrl(): HttpUrl = issuer(DEBUGGER_CALLBACK)
+
+fun HttpUrl.toDeviceAuthorizationEndpointUrl(): HttpUrl = issuer(DEVICE_AUTHORIZATION)
+
+fun HttpUrl.toDeviceVerificationUrl(): HttpUrl = issuer(DEVICE_VERIFICATION)
 
 fun HttpUrl.issuerId(): String {
     val path = this.pathSegments.joinToString("/").trimPath()

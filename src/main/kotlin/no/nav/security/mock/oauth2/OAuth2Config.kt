@@ -37,6 +37,9 @@ data class OAuth2Config
         val refreshTokenExpiry: Long = DEFAULT_REFRESH_TOKEN_EXPIRY,
         val refreshTokenLimit: Int = DEFAULT_REFRESH_TOKEN_LIMIT,
         val authorizationCodeLimit: Int = DEFAULT_AUTHORIZATION_CODE_LIMIT,
+        val deviceAuthorizationGrant: Boolean = false,
+        val deviceCodeExpiry: Long = DEFAULT_DEVICE_CODE_EXPIRY,
+        val devicePollingInterval: Long = DEFAULT_DEVICE_POLLING_INTERVAL,
     ) {
         init {
             require(refreshTokenExpiry >= 0) { "refreshTokenExpiry must be 0 (no expiry) or a number of seconds, was $refreshTokenExpiry" }
@@ -44,6 +47,8 @@ data class OAuth2Config
             require(authorizationCodeLimit >= 0) {
                 "authorizationCodeLimit must be 0 (no limit) or a positive number, was $authorizationCodeLimit"
             }
+            require(deviceCodeExpiry > 0) { "deviceCodeExpiry must be a positive number of seconds, was $deviceCodeExpiry" }
+            require(devicePollingInterval >= 0) { "devicePollingInterval must be 0 (no slow_down) or a number of seconds, was $devicePollingInterval" }
         }
 
         internal class OAuth2TokenProviderDeserializer : ValueDeserializer<OAuth2TokenProvider>() {
@@ -133,6 +138,8 @@ data class OAuth2Config
             const val DEFAULT_REFRESH_TOKEN_EXPIRY: Long = 24 * 60 * 60
             const val DEFAULT_REFRESH_TOKEN_LIMIT: Int = 10_000
             const val DEFAULT_AUTHORIZATION_CODE_LIMIT: Int = 10_000
+            const val DEFAULT_DEVICE_CODE_EXPIRY: Long = 10 * 60
+            const val DEFAULT_DEVICE_POLLING_INTERVAL: Long = 5
 
             fun fromJson(json: String): OAuth2Config = jacksonObjectMapper().readValue(json)
         }

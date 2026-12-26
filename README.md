@@ -95,6 +95,7 @@ It supports multi-issuer setups, all major OAuth2 grant types, token customizati
 - OAuth2 JWT Bearer Grant (On-Behalf-Of flow)
 - OAuth2 Token Exchange Grant
 - OAuth2 Refresh Token Grant
+- OAuth2 Device Authorization Grant ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)), when [enabled](#device-authorization-grant)
 - OAuth2 Resource Owner Password Credentials Grant
   - avoid it if you can: [RFC 9700](https://datatracker.ietf.org/doc/html/rfc9700#section-2.4) says it "MUST NOT be used", and OAuth 2.1 removes it
 
@@ -242,6 +243,31 @@ Each issuer has its own discovery document, token endpoint, and JWKS.
 
 - [Kotlin with the ktor framework](src/test/kotlin/examples/kotlin/ktor)
 - [Java with Spring Boot and Spring Security](src/test/java/examples/java/springboot/)
+
+### Device authorization grant
+
+Set `deviceAuthorizationGrant` to `true` to enable [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628):
+
+```kotlin
+val server = MockOAuth2Server(OAuth2Config(deviceAuthorizationGrant = true))
+```
+
+This adds `POST /{issuerId}/device_authorization`, the verification page `/{issuerId}/device_verification` and the grant type `urn:ietf:params:oauth:grant-type:device_code` on the token endpoint, and announces `device_authorization_endpoint` and `grant_types_supported` in the discovery document.
+
+The token endpoint answers `authorization_pending` until the user decides, `slow_down` if a pending code is polled more often than every `devicePollingInterval` seconds (each time adding 5 seconds to that code's interval), `access_denied` if the user denied, and `expired_token` after `deviceCodeExpiry` seconds. Both durations are measured on the token provider's clock. A `device_code` can be redeemed once.
+
+A test can act as the user by posting the form on the verification page:
+
+```kotlin
+client.newCall(
+    Request.Builder()
+        .url(verificationUri)
+        .post(FormBody.Builder().add("user_code", userCode).add("action", "approve").add("username", "alice").build())
+        .build(),
+).execute()
+```
+
+`action` is `approve` or `deny`, and `claims` takes a JSON object of extra claims for the given `username`. With `interactiveLogin` disabled, `username` is optional and opening `verification_uri_complete` approves the request without any further step, like `/authorize` does. With `interactiveLogin` enabled, the page shows the client, scope and code, requires a username and waits for the user to approve or deny.
 
 ## Running it with Docker
 
@@ -627,6 +653,9 @@ When neither `JSON_CONFIG` nor `JSON_CONFIG_PATH` is set, the server looks for a
 | `refreshTokenExpiry` | Seconds a refresh token stays valid after it was issued or last used in a successful refresh, measured on the token provider's clock. A rotated token gets a full lifetime of its own. Default `86400` (24 hours); `0` disables expiry. Negative values are rejected. |
 | `refreshTokenLimit`  | Maximum number of refresh tokens kept in memory. Once exceeded, the least recently used is dropped and refreshing with it returns `invalid_grant`. Default `10000`; `0` disables the limit. Negative values are rejected. Each kept token takes about 1.1 KB of heap. |
 | `authorizationCodeLimit` | Maximum number of unredeemed authorization codes kept in memory. Once exceeded, the oldest is dropped and redeeming it returns `invalid_grant`. Default `10000`; `0` disables the limit. Negative values are rejected. Each kept code takes about 2.5 KB of heap. |
+| `deviceAuthorizationGrant` | `true` or `false`. When `true`, enables the [device authorization grant](#device-authorization-grant). Default `false`. |
+| `deviceCodeExpiry`   | Seconds a device code and its user code stay valid. Default `600`. Must be positive. |
+| `devicePollingInterval` | The `interval` in seconds returned to devices and enforced with `slow_down`. Default `5`; `0` never answers `slow_down`. Negative values are rejected. |
 | `httpServer`         | The HTTP server implementation to use: `NettyWrapper` (default) or `MockWebServerWrapper`, which keeps every request in memory for `takeRequest()`. Can also be a JSON object with HTTPS enabled, for either type: `{"type": "NettyWrapper", "ssl": {...}}`. In a JVM test, `OAuth2Config` defaults to `MockWebServerWrapper`. |
 | `tokenCallbacks`     | A list of [`RequestMappingTokenCallback`](src/main/kotlin/no/nav/security/mock/oauth2/token/OAuth2TokenCallback.kt) objects that define which claims to return based on request parameters.                                                                                       |
 
@@ -683,6 +712,8 @@ The first path segment in any URL is the `issuerId`. Every issuer has its own se
 | End session | `GET`, `POST` | `/{issuerId}/endsession` | [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html) |
 | Debugger | `GET`, `POST` | `/{issuerId}/debugger` | see [Debugger](#debugger) |
 | Debugger callback | `GET`, `POST` | `/{issuerId}/debugger/callback` | see [Debugger](#debugger) |
+| Device authorization (`deviceAuthorizationGrant`) | `POST` | `/{issuerId}/device_authorization` | [RFC 8628 §3.1](https://datatracker.ietf.org/doc/html/rfc8628#section-3.1) |
+| Device verification (`deviceAuthorizationGrant`) | `GET`, `POST` | `/{issuerId}/device_verification` | [RFC 8628 §3.3](https://datatracker.ietf.org/doc/html/rfc8628#section-3.3) |
 | Health check (standalone) | `GET` | `/isalive` |  |
 
 <details>
@@ -722,6 +753,7 @@ The mock rejects invalid requests like a real authorization server, so your test
 | UserInfo | the bearer token's signature, issuer and expiry | whether the access token was revoked |
 | Introspect | that the request is authenticated, and the token's signature, issuer and expiry | the client credentials, whether the access token was revoked |
 | Revoke | that the client is identified, and that a refresh token belongs to that client | client credentials; access tokens stay valid until they expire |
+| Device authorization and verification | that the client is identified, no repeated parameters, the device and user codes, their expiry, the polling interval | client secrets, repeated attempts to guess a `user_code`, who approves |
 | End session | — | whether `post_logout_redirect_uri` is registered, `id_token_hint` |
 
 Validate the `assertion` and `subject_token` in your own application: a real server must check their signature, `exp` and `aud` ([RFC 7523 §3](https://datatracker.ietf.org/doc/html/rfc7523#section-3), [RFC 8693 §2.1](https://datatracker.ietf.org/doc/html/rfc8693#section-2.1)), but the mock accepts a token from any issuer, or an expired one.
@@ -732,6 +764,7 @@ Validate the `assertion` and `subject_token` in your own application: a real ser
 server.wellKnownUrl("default")                         // OIDC discovery URL
 server.oauth2AuthorizationServerMetadataUrl("default") // OAuth2 AS metadata URL
 server.tokenEndpointUrl("default")
+server.deviceAuthorizationEndpointUrl("default")       // only with deviceAuthorizationGrant
 server.jwksUrl("default")
 server.userInfoUrl("default")
 server.introspectUrl("default")
