@@ -6,6 +6,7 @@ import com.nimbusds.oauth2.sdk.Scope
 import com.nimbusds.oauth2.sdk.device.DeviceAuthorizationGrantError
 import no.nav.security.mock.oauth2.OAuth2Exception
 import no.nav.security.mock.oauth2.login.Login
+import java.net.URI
 import java.security.SecureRandom
 import java.time.Duration
 import java.time.Instant
@@ -29,6 +30,7 @@ internal data class DeviceAuthorization(
     val interval: Duration,
     val lastPolledAt: Instant? = null,
     val decision: DeviceDecision? = null,
+    val resources: List<URI> = emptyList(),
 )
 
 /** Keeps the pending device authorizations of RFC 8628. */
@@ -45,6 +47,7 @@ internal class DeviceAuthorizationManager(
         issuerId: String,
         clientId: String,
         scope: Scope,
+        resources: List<URI> = emptyList(),
     ): DeviceAuthorization =
         synchronized(oldestFirst) {
             val at = now()
@@ -59,6 +62,7 @@ internal class DeviceAuthorizationManager(
                     scope = scope,
                     expiresAt = at + lifetime,
                     interval = pollingInterval,
+                    resources = resources,
                 )
             oldestFirst[authorization.deviceCode] = authorization
             if (oldestFirst.size > limit) {

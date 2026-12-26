@@ -20,6 +20,8 @@ import no.nav.security.mock.oauth2.OAuth2Config
 import no.nav.security.mock.oauth2.testutils.audience
 import no.nav.security.mock.oauth2.testutils.claims
 import no.nav.security.mock.oauth2.testutils.client
+import no.nav.security.mock.oauth2.testutils.dpopKey
+import no.nav.security.mock.oauth2.testutils.dpopProof
 import no.nav.security.mock.oauth2.testutils.generateRsaKey
 import no.nav.security.mock.oauth2.testutils.get
 import no.nav.security.mock.oauth2.testutils.parse
@@ -29,6 +31,7 @@ import no.nav.security.mock.oauth2.testutils.tokenRequest
 import no.nav.security.mock.oauth2.token.DefaultOAuth2TokenCallback
 import no.nav.security.mock.oauth2.withMockOAuth2Server
 import okhttp3.FormBody
+import okhttp3.Headers
 import okhttp3.Request
 import okhttp3.Response
 import org.junit.jupiter.api.Test
@@ -215,6 +218,31 @@ class IdentityAssertionGrantIntegrationTest {
             metadata["identity_chaining_requested_token_types_supported"] shouldBe listOf(ID_JAG)
             metadata["authorization_grant_profiles_supported"] shouldBe listOf("urn:ietf:params:oauth:grant-profile:id-jag")
             (metadata["grant_types_supported"] as List<*>).contains(GrantType.JWT_BEARER.value) shouldBe true
+        }
+    }
+
+    @Test
+    fun `an ID-JAG requested with a DPoP proof is not bound to the key and can be redeemed`() {
+        withMockOAuth2Server(OAuth2Config(dpop = true, identityAssertionGrant = IdentityAssertionGrantConfig())) {
+            val url = tokenEndpointUrl("idp")
+            val exchange =
+                client
+                    .tokenRequest(
+                        url,
+                        Headers.headersOf("DPoP", dpopProof(dpopKey(), url)),
+                        mapOf(
+                            "grant_type" to GrantType.TOKEN_EXCHANGE.value,
+                            "requested_token_type" to ID_JAG,
+                            "subject_token_type" to ID_TOKEN,
+                            "subject_token" to idToken(),
+                            "audience" to issuerUrl("api").toString(),
+                            "client_id" to "my-client",
+                            "client_secret" to "secret",
+                        ),
+                    ).toTokenResponse()
+
+            exchange.tokenType shouldBe "N_A"
+            redeem(exchange.accessToken!!.serialize()).toTokenResponse().status shouldBe 200
         }
     }
 

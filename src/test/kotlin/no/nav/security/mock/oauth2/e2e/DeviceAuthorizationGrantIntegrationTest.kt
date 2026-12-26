@@ -11,6 +11,8 @@ import no.nav.security.mock.oauth2.OAuth2Config
 import no.nav.security.mock.oauth2.testutils.audience
 import no.nav.security.mock.oauth2.testutils.claims
 import no.nav.security.mock.oauth2.testutils.client
+import no.nav.security.mock.oauth2.testutils.dpopKey
+import no.nav.security.mock.oauth2.testutils.dpopProof
 import no.nav.security.mock.oauth2.testutils.get
 import no.nav.security.mock.oauth2.testutils.parse
 import no.nav.security.mock.oauth2.testutils.post
@@ -20,9 +22,12 @@ import no.nav.security.mock.oauth2.testutils.tokenRequest
 import no.nav.security.mock.oauth2.token.DefaultOAuth2TokenCallback
 import no.nav.security.mock.oauth2.token.OAuth2TokenProvider
 import okhttp3.FormBody
+import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -284,6 +289,103 @@ class DeviceAuthorizationGrantIntegrationTest {
             ).error() shouldBe (400 to "unsupported_grant_type")
     }
 
+    @Test
+    fun `resources sent to device authorization should restrict the access token audience`() {
+        val resources = listOf("https://a.example/api", "https://b.example/api")
+        val device = authorizeForResources(*resources.toTypedArray())
+        verify(device, "approve")
+
+        val response = poll(device).toTokenResponse()
+
+        response.accessToken.shouldNotBeNull().audience shouldBe resources
+        val refresh = mapOf("grant_type" to "refresh_token", "refresh_token" to response.refreshToken!!, "client_id" to "tv")
+        client.tokenRequest(server.tokenEndpointUrl("default"), refresh + ("resource" to "https://c.example/api")).error() shouldBe (400 to "invalid_target")
+    }
+
+    @Test
+    fun `a resource that was not authorized or is not absolute should be refused`() {
+        val device = authorizeForResources("https://a.example/api")
+        verify(device, "approve")
+
+        client
+            .tokenRequest(
+                server.tokenEndpointUrl("default"),
+                mapOf(
+                    "grant_type" to DEVICE_CODE_GRANT,
+                    "device_code" to device.deviceCode,
+                    "client_id" to "tv",
+                    "resource" to "https://c.example/api",
+                ),
+            ).error() shouldBe (400 to "invalid_target")
+        client
+            .post(server.deviceAuthorizationEndpointUrl("default"), mapOf("client_id" to "tv", "resource" to "relative"))
+            .error() shouldBe (400 to "invalid_target")
+    }
+
+    @Test
+    fun `a registered client should have to authenticate at the device authorization endpoint`() {
+        val registering = start(OAuth2Config(deviceAuthorizationGrant = true, dynamicClientRegistration = true))
+        val id =
+            client
+                .newCall(
+                    Request
+                        .Builder()
+                        .url(registering.url("/default/register"))
+                        .post("""{"redirect_uris":["http://mycallback"]}""".toRequestBody("application/json".toMediaType()))
+                        .build(),
+                ).execute()
+                .parse<Map<String, Any>>()["client_id"]
+                .toString()
+
+        client.post(registering.deviceAuthorizationEndpointUrl("default"), mapOf("client_id" to id)).error() shouldBe (401 to "invalid_client")
+    }
+
+    @Test
+    fun `a refresh token from a device code redeemed with a DPoP proof should be bound to its key`() {
+        val dpop = start(OAuth2Config(deviceAuthorizationGrant = true, dpop = true))
+        val url = dpop.tokenEndpointUrl("default")
+        val device = authorize("api", dpop)
+        verify(device, "approve")
+
+        val response =
+            client
+                .tokenRequest(
+                    url,
+                    Headers.headersOf("DPoP", dpopProof(dpopKey(), url)),
+                    mapOf("grant_type" to DEVICE_CODE_GRANT, "device_code" to device.deviceCode, "client_id" to "tv"),
+                ).toTokenResponse()
+
+        client
+            .tokenRequest(url, mapOf("grant_type" to "refresh_token", "refresh_token" to response.refreshToken!!, "client_id" to "tv"))
+            .error() shouldBe (400 to "invalid_grant")
+    }
+
+    private fun authorizeForResources(vararg resources: String): Device {
+        val form =
+            FormBody
+                .Builder()
+                .add("client_id", "tv")
+                .apply { resources.forEach { add("resource", it) } }
+                .build()
+        val request =
+            Request
+                .Builder()
+                .url(server.deviceAuthorizationEndpointUrl("default"))
+                .post(form)
+                .build()
+        return client.newCall(request).execute().device()
+    }
+
+    private fun Response.device(): Device {
+        val body = parse<Map<String, Any>>()
+        return Device(
+            body["device_code"] as String,
+            body["user_code"] as String,
+            (body["verification_uri"] as String).toHttpUrl(),
+            (body["verification_uri_complete"] as String).toHttpUrl(),
+        )
+    }
+
     private data class Device(
         val deviceCode: String,
         val userCode: String,
@@ -294,18 +396,7 @@ class DeviceAuthorizationGrantIntegrationTest {
     private fun authorize(
         scope: String,
         server: MockOAuth2Server = this.server,
-    ): Device {
-        val body =
-            client
-                .post(server.deviceAuthorizationEndpointUrl("default"), mapOf("client_id" to "tv", "scope" to scope))
-                .parse<Map<String, Any>>()
-        return Device(
-            body["device_code"] as String,
-            body["user_code"] as String,
-            (body["verification_uri"] as String).toHttpUrl(),
-            (body["verification_uri_complete"] as String).toHttpUrl(),
-        )
-    }
+    ): Device = client.post(server.deviceAuthorizationEndpointUrl("default"), mapOf("client_id" to "tv", "scope" to scope)).device()
 
     private fun poll(
         device: Device,

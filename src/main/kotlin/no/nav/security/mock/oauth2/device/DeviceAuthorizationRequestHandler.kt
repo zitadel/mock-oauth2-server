@@ -20,8 +20,10 @@ import no.nav.security.mock.oauth2.http.json
 import no.nav.security.mock.oauth2.http.templateMapper
 import no.nav.security.mock.oauth2.http.withNoStore
 import no.nav.security.mock.oauth2.invalidRequest
+import no.nav.security.mock.oauth2.invalidTarget
 import no.nav.security.mock.oauth2.login.Login
 import no.nav.security.mock.oauth2.missingParameter
+import java.net.URI
 
 private val log = KotlinLogging.logger { }
 
@@ -51,7 +53,7 @@ internal fun Route.Builder.deviceAuthorization(
         request.requireNoRepeatedParameters()
         val clientId = identifyClient(request)
         val scope = request.formParameters.get("scope")?.let(Scope::parse) ?: Scope()
-        val authorization = manager.authorize(request.url.issuerId(), clientId, scope)
+        val authorization = manager.authorize(request.url.issuerId(), clientId, scope, request.resources())
         val verificationUri = request.url.toDeviceVerificationUrl()
         json(
             DeviceAuthorizationResponse(
@@ -149,7 +151,14 @@ private fun OAuth2HttpRequest.login(required: Boolean): Login? {
     return Login(username, claims)
 }
 
-// RFC 8628 section 3.1: request parameters must not be included more than once
+// RFC 8707 section 2: each resource is an absolute URI without a fragment
+private fun OAuth2HttpRequest.resources(): List<URI> =
+    asNimbusHTTPRequest().bodyAsFormParameters["resource"].orEmpty().map { value ->
+        runCatching { URI(value) }.getOrNull()?.takeIf { it.isAbsolute && it.fragment == null }
+            ?: invalidTarget("resource must be an absolute URI without a fragment")
+    }
+
+// RFC 8628 section 3.1: request parameters must not be included more than once, except resource (RFC 8707)
 private fun OAuth2HttpRequest.requireNoRepeatedParameters() {
     val names =
         body
@@ -157,5 +166,6 @@ private fun OAuth2HttpRequest.requireNoRepeatedParameters() {
             .split("&")
             .filter { it.contains("=") }
             .map { it.substringBefore("=").urlDecode() }
-    if (names.size != names.toSet().size) invalidRequest("request parameters must not be included more than once")
+    val single = names.filter { it != "resource" }
+    if (single.size != single.toSet().size) invalidRequest("request parameters must not be included more than once")
 }

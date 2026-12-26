@@ -1,5 +1,14 @@
 package no.nav.security.mock.oauth2.e2e
 
+import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.crypto.RSASSASigner
+import com.nimbusds.jose.jwk.ECKey
+import com.nimbusds.jose.jwk.JWKSet
+import com.nimbusds.jose.jwk.RSAKey
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
+import com.nimbusds.jwt.JWTClaimsSet
+import com.nimbusds.jwt.SignedJWT
 import com.nimbusds.oauth2.sdk.pkce.CodeChallenge
 import com.nimbusds.oauth2.sdk.pkce.CodeChallengeMethod
 import com.nimbusds.oauth2.sdk.pkce.CodeVerifier
@@ -10,23 +19,36 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldStartWith
 import no.nav.security.mock.oauth2.MockOAuth2Server
 import no.nav.security.mock.oauth2.OAuth2Config
+import no.nav.security.mock.oauth2.testutils.ClientAssertionType
 import no.nav.security.mock.oauth2.testutils.authorizationCode
 import no.nav.security.mock.oauth2.testutils.client
+import no.nav.security.mock.oauth2.testutils.dpopKey
+import no.nav.security.mock.oauth2.testutils.dpopProof
 import no.nav.security.mock.oauth2.testutils.get
 import no.nav.security.mock.oauth2.testutils.parse
 import no.nav.security.mock.oauth2.testutils.post
+import no.nav.security.mock.oauth2.testutils.thumbprint
 import no.nav.security.mock.oauth2.testutils.toTokenResponse
 import no.nav.security.mock.oauth2.testutils.tokenRequest
 import no.nav.security.mock.oauth2.token.OAuth2TokenProvider
 import no.nav.security.mock.oauth2.withMockOAuth2Server
+import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.time.Instant
+import java.util.Date
 
 class PushedAuthorizationRequestIntegrationTest {
     private val client = client()
@@ -266,6 +288,162 @@ class PushedAuthorizationRequestIntegrationTest {
         withMockOAuth2Server {
             client.post(pushedAuthorizationRequestUrl("default"), pushedParameters()).use { it.code shouldBe 404 }
         }
+    }
+
+    @Test
+    fun `a registered client should have to authenticate and use a registered redirect_uri`() {
+        withMockOAuth2Server(OAuth2Config(pushedAuthorizationRequests = true, dynamicClientRegistration = true)) {
+            val registered =
+                client
+                    .newCall(
+                        Request
+                            .Builder()
+                            .url(url("/default/register"))
+                            .post("""{"redirect_uris":["http://mycallback"]}""".toRequestBody("application/json".toMediaType()))
+                            .build(),
+                    ).execute()
+                    .parse<Map<String, Any>>()
+            val id = registered["client_id"].toString()
+            val secret = registered["client_secret"].toString()
+            val parameters = pushedParameters("client_id" to id, "client_secret" to null)
+            val url = pushedAuthorizationRequestUrl("default")
+
+            client.tokenRequest(url, id to "wrong", parameters).use { it.shouldBeInvalidClient() }
+            client.post(url, parameters).use { it.shouldBeInvalidClient() }
+            client.tokenRequest(url, id to secret, parameters + ("redirect_uri" to "http://elsewhere")).use { it.shouldBeJsonError("invalid_request") }
+            client.tokenRequest(url, id to secret, parameters).use { it.code shouldBe 201 }
+        }
+    }
+
+    @Test
+    fun `a client identified by a metadata document should be held to the document`() {
+        val documents = MockWebServer().apply { start() }
+        val id = "http://localhost:${documents.port}/client.json"
+        documents.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    MockResponse()
+                        .setHeader("Content-Type", "application/json")
+                        .setBody("""{"client_id":"$id","client_name":"app","redirect_uris":["http://mycallback"]}""")
+            }
+        val config = OAuth2Config(pushedAuthorizationRequests = true, clientIdMetadataDocument = true, clientMetadataAllowLoopback = true)
+        try {
+            withMockOAuth2Server(config) {
+                val url = pushedAuthorizationRequestUrl("default")
+                val parameters = pushedParameters("client_id" to id, "client_secret" to null) + ("client_id" to id)
+
+                client.post(url, parameters + ("client_secret" to "secret")).use { it.shouldBeInvalidClient() }
+                client.post(url, parameters + ("redirect_uri" to "http://elsewhere")).use { it.shouldBeJsonError("invalid_request") }
+                client.post(url, parameters).use { it.code shouldBe 201 }
+            }
+        } finally {
+            documents.shutdown()
+        }
+    }
+
+    @Test
+    fun `a client assertion should be verified when the client has registered keys`() {
+        val key = RSAKeyGenerator(2048).generate()
+        val config = OAuth2Config(pushedAuthorizationRequests = true, clientAssertionKeys = mapOf("client1" to JWKSet(key.toPublicJWK())))
+        withMockOAuth2Server(config) {
+            fun push(signingKey: RSAKey): Response {
+                val assertion =
+                    signed(
+                        signingKey,
+                        JWTClaimsSet
+                            .Builder()
+                            .issuer("client1")
+                            .subject("client1")
+                            .audience(issuerUrl("default").toString())
+                            .expirationTime(Date.from(Instant.now().plusSeconds(60)))
+                            .build(),
+                    )
+                return client.post(
+                    pushedAuthorizationRequestUrl("default"),
+                    pushedParameters("client_secret" to null) +
+                        mapOf("client_assertion_type" to ClientAssertionType.JWT_BEARER, "client_assertion" to assertion),
+                )
+            }
+
+            push(RSAKeyGenerator(2048).generate()).use { it.shouldBeInvalidClient() }
+            push(key).use { it.code shouldBe 201 }
+        }
+    }
+
+    @Test
+    fun `a signed request object should be accepted in a pushed request`() {
+        val key = RSAKeyGenerator(2048).generate()
+        val config = OAuth2Config(pushedAuthorizationRequests = true, requestObjectKeys = mapOf("client1" to JWKSet(key.toPublicJWK())))
+        withMockOAuth2Server(config) {
+            val claims =
+                JWTClaimsSet
+                    .Builder()
+                    .claim("client_id", "client1")
+                    .claim("response_type", "code")
+                    .claim("redirect_uri", "http://mycallback")
+                    .claim("state", "signed")
+                    .build()
+            // client_id is only in the Basic authentication
+            val requestUri =
+                client
+                    .tokenRequest(pushedAuthorizationRequestUrl("default"), "client1" to "secret", mapOf("request" to signed(key, claims)))
+                    .use {
+                        it.code shouldBe 201
+                        it.parse<Map<String, Any>>()["request_uri"].toString()
+                    }
+
+            client.get(authorizeUrl(requestUri)).use {
+                checkNotNull(it.header("Location")).toHttpUrl().queryParameter("state") shouldBe "signed"
+            }
+        }
+    }
+
+    @Test
+    fun `a DPoP proof sent with the pushed request should bind the code to its key`() {
+        val key = dpopKey()
+        withMockOAuth2Server(OAuth2Config(pushedAuthorizationRequests = true, dpop = true)) {
+            fun exchange(proofKey: ECKey?): Int {
+                val url = pushedAuthorizationRequestUrl("default")
+                val requestUri =
+                    client
+                        .tokenRequest(url, Headers.headersOf("DPoP", dpopProof(key, url)), pushedParameters())
+                        .use { it.parse<Map<String, Any>>()["request_uri"].toString() }
+                val code = client.get(authorizeUrl(requestUri)).use { checkNotNull(it.authorizationCode) }
+                val tokenUrl = tokenEndpointUrl("default")
+                return client
+                    .tokenRequest(
+                        tokenUrl,
+                        proofKey?.let { Headers.headersOf("DPoP", dpopProof(it, tokenUrl)) } ?: Headers.headersOf(),
+                        mapOf("grant_type" to "authorization_code", "client_id" to "client1", "code" to code, "redirect_uri" to "http://mycallback"),
+                    ).use { it.code }
+            }
+
+            exchange(null) shouldBe 400
+            exchange(dpopKey()) shouldBe 400
+            exchange(key) shouldBe 200
+        }
+    }
+
+    @Test
+    fun `a DPoP proof for another key than dpop_jkt should be refused`() {
+        withMockOAuth2Server(OAuth2Config(pushedAuthorizationRequests = true, dpop = true)) {
+            val url = pushedAuthorizationRequestUrl("default")
+
+            client
+                .tokenRequest(url, Headers.headersOf("DPoP", dpopProof(dpopKey(), url)), pushedParameters("dpop_jkt" to dpopKey().thumbprint))
+                .use { it.shouldBeJsonError("invalid_request") }
+            client.tokenRequest(url, Headers.headersOf("DPoP", "nonsense"), pushedParameters()).use { it.shouldBeJsonError("invalid_dpop_proof") }
+        }
+    }
+
+    private fun signed(
+        key: RSAKey,
+        claims: JWTClaimsSet,
+    ): String = SignedJWT(JWSHeader(JWSAlgorithm.RS256), claims).apply { sign(RSASSASigner(key)) }.serialize()
+
+    private fun Response.shouldBeInvalidClient() {
+        code shouldBe 401
+        parse<Map<String, Any>>()["error"] shouldBe "invalid_client"
     }
 
     private fun pushedParameters(vararg overrides: Pair<String, String?>): Map<String, String> =

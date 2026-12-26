@@ -31,13 +31,17 @@ internal class DeviceCodeGrantHandler(
         val issuerId = request.url.issuerId()
         val (authorization, approval) =
             deviceAuthorizationManager.poll(tokenRequest.deviceCode(), issuerId, tokenRequest.clientIdAsString())
+        tokenRequest.requireResourcesWithin(authorization.resources)
+        // like a code, a device code requested without resource is granted what the client names when redeeming it
+        val grantedResources = authorization.resources.ifEmpty { tokenRequest.resourcesOrEmpty() }
+        val resourceTokenRequest = request.asTokenRequestForResources(grantedResources)
         val callback = enqueuedCallbackSupplier(issuerId) ?: oAuth2TokenCallback
         val tokenCallback = approval.login?.let { LoginOAuth2TokenCallback(it, callback) } ?: callback
         val openIdRequested = authorization.scope.contains(OIDCScopeValue.OPENID)
         val idTokenSubject =
-            if (openIdRequested) tokenCallback.subject(tokenRequest) ?: UUID.randomUUID().toString() else null
-        val idToken = idTokenSubject?.let { tokenProvider.idToken(tokenRequest, issuerUrl, tokenCallback, null, it, null) }
-        val accessToken = tokenProvider.accessToken(tokenRequest, issuerUrl, tokenCallback)
+            if (openIdRequested) tokenCallback.subject(resourceTokenRequest) ?: UUID.randomUUID().toString() else null
+        val idToken = idTokenSubject?.let { tokenProvider.idToken(resourceTokenRequest, issuerUrl, tokenCallback, null, it, null) }
+        val accessToken = tokenProvider.accessToken(resourceTokenRequest, issuerUrl, tokenCallback)
         val refreshToken =
             refreshTokenManager.refreshToken(
                 RefreshTokenState(
@@ -46,6 +50,7 @@ internal class DeviceCodeGrantHandler(
                     idTokenSubject,
                     grantedScope = authorization.scope,
                     openIdRequested = openIdRequested,
+                    grantedResources = grantedResources,
                     // only public clients get key-bound refresh tokens, RFC 9449 section 5
                     dpopKey = dpop?.proofKey(request)?.takeIf { tokenRequest.clientAuthentication == null },
                 ),

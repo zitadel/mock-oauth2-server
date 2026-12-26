@@ -254,7 +254,7 @@ Set `deviceAuthorizationGrant` to `true` to enable [RFC 8628](https://www.rfc-ed
 val server = MockOAuth2Server(OAuth2Config(deviceAuthorizationGrant = true))
 ```
 
-This adds `POST /{issuerId}/device_authorization`, the verification page `/{issuerId}/device_verification` and the grant type `urn:ietf:params:oauth:grant-type:device_code` on the token endpoint, and announces `device_authorization_endpoint` and `grant_types_supported` in the discovery document.
+This adds `POST /{issuerId}/device_authorization`, the verification page `/{issuerId}/device_verification` and the grant type `urn:ietf:params:oauth:grant-type:device_code` on the token endpoint, and announces `device_authorization_endpoint` and `grant_types_supported` in the discovery document. Registered and metadata document clients, and clients in `clientAssertionKeys`, authenticate at `device_authorization` as at the revocation endpoint. `resource` values sent there ([RFC 8707](#resource-indicators)) are granted to the device code.
 
 The token endpoint answers `authorization_pending` until the user decides, `slow_down` if a pending code is polled more often than every `devicePollingInterval` seconds (each time adding 5 seconds to that code's interval), `access_denied` if the user denied, and `expired_token` after `deviceCodeExpiry` seconds. Both durations are measured on the token provider's clock. A `device_code` can be redeemed once.
 
@@ -746,7 +746,7 @@ curl -X POST "http://localhost:8080/default/pushed-authorization-request" \
 }
 ```
 
-The client identifies itself in the same way as at the revocation endpoint, and the pushed request is checked like an authorization request. A `request_uri` belongs to the client and issuer that pushed it, expires, and is used up when a code (or `login_required`) is returned, so reloading the login page works. Only the pushed parameters are used; other parameters sent to `/authorize` are ignored. Any other `request_uri` is still refused. Pushing a signed request object (`request`) is not supported, and pushing is never required.
+The client identifies and authenticates itself in the same way as at the revocation endpoint, so registered clients, clients identified by a metadata document and clients in `clientAssertionKeys` are held to their credentials. The pushed request is checked like an authorization request, including the registered `redirect_uri`. A signed `request` object can be pushed when its client is in `requestObjectKeys`; it is verified when pushed. With DPoP enabled, a `DPoP` proof sent with the pushed request binds the code to its key as `dpop_jkt` does, and a `dpop_jkt` for another key is refused. A `request_uri` belongs to the client and issuer that pushed it, expires, and is used up when a code (or `login_required`) is returned, so reloading the login page works. Only the pushed parameters are used; other parameters sent to `/authorize` are ignored. Any other `request_uri` is still refused. Pushing is never required.
 
 ### Signed authorization requests
 
@@ -962,7 +962,7 @@ The response holds the `client_id`, the `client_secret` if the authentication me
 Requests that use the `client_id` of a registered client are checked against its registration:
 
 - the `redirect_uri` must be one of `redirect_uris`. A `native` client may use any port on an `http` loopback URI.
-- token and revocation requests must authenticate with the registered `token_endpoint_auth_method`. Secrets and client assertion signatures are verified.
+- token, revocation, pushed authorization and device authorization requests must authenticate with the registered `token_endpoint_auth_method`. Secrets and client assertion signatures are verified.
 - the grant type must be one of `grant_types`.
 - a deleted client is rejected, and its refresh tokens are revoked. Access tokens stay valid until they expire.
 
@@ -970,7 +970,7 @@ A `client_id` that was never registered is accepted as before. Registration need
 
 ### Client ID Metadata Documents
 
-With `"clientIdMetadataDocument": true` a client can use a URL as its `client_id` without registering, as in [draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03). The server fetches the document on every authorization and token request, and applies it like a registration. Clients are public (`none`) or use `private_key_jwt`. Authorization responses of the server then carry the `iss` parameter from [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207).
+With `"clientIdMetadataDocument": true` a client can use a URL as its `client_id` without registering, as in [draft-ietf-oauth-client-id-metadata-document-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03). The server fetches the document on every request that names the client, and applies it like a registration. Clients are public (`none`) or use `private_key_jwt`. Authorization responses of the server then carry the `iss` parameter from [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207).
 
 The URL must use `https` and resolve to a public address. To serve documents from your own machine in a test, set `"clientMetadataAllowLoopback": true`, which also allows `http` for loopback addresses.
 

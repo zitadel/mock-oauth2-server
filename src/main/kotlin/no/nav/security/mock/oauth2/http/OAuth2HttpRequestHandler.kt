@@ -93,6 +93,7 @@ import no.nav.security.mock.oauth2.token.OAuth2TokenCallback
 import no.nav.security.mock.oauth2.unsupportedGrantType
 import no.nav.security.mock.oauth2.userinfo.userInfo
 import okhttp3.Headers
+import okhttp3.HttpUrl
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.file.Paths
@@ -495,8 +496,9 @@ class OAuth2HttpRequestHandler(
             if (config.pushedAuthorizationRequests) {
                 post(PUSHED_AUTHORIZATION_REQUEST) {
                     log.debug { "handle pushed authorization request on url=${it.url}" }
+                    it.authenticateClient()
                     val clientId = it.identifiedClientIdOrFail()
-                    val pushed = it.pushedParameters(clientId)
+                    val pushed = it.pushedParameters(clientId, proofKey = dpop?.verifyTokenRequest(it))
                     val requestUri = pushedAuthorizationRequestStore.push(pushed, clientId, it.url.issuerId())
                     json(PushedAuthorizationResponse(requestUri, pushedAuthorizationRequestStore.lifetime.seconds))
                         .copy(status = 201)
@@ -505,20 +507,47 @@ class OAuth2HttpRequestHandler(
             }
         }
 
-    private fun OAuth2HttpRequest.pushedParameters(clientId: String): String {
+    // the parameters are stored as resolved, so a short-lived request object only has to be valid while it is pushed
+    private fun OAuth2HttpRequest.pushedParameters(
+        clientId: String,
+        proofKey: String?,
+    ): String {
         if (!formParameters.get("request_uri").isNullOrBlank()) invalidRequest("request_uri must not be pushed")
-        val authorizationUrl =
+        val formUrl =
             url
                 .toAuthorizationEndpointUrl()
                 .newBuilder()
                 .encodedQuery(body.orEmpty())
                 .apply { clientAuthenticationParameters.forEach { removeAllQueryParameters(it) } }
                 .build()
-        if (authorizationUrl.queryParameter("client_id").let { it != null && it != clientId }) {
+        if (formUrl.queryParameter("client_id").let { it != null && it != clientId }) {
             invalidRequest("client_id does not match the authenticated client")
         }
-        copy(method = "GET", originalUrl = authorizationUrl, body = null).asValidAuthorizationRequest()
-        return authorizationUrl.encodedQuery.orEmpty()
+        // a request object is verified against the client_id, which may only be in the client authentication
+        val authorizationUrl =
+            formUrl
+                .newBuilder()
+                .setQueryParameter("client_id", clientId)
+                .build()
+        val resolved = copy(method = "GET", originalUrl = authorizationUrl, body = null).withRequestObjectParameters()
+        val authRequest = resolved.asValidRegisteredAuthorizationRequest()
+        if (config.dpop) authRequest.requireWellFormedDpopKey()
+        return resolved
+            .authorizationRequestUrl()
+            .boundTo(authRequest, proofKey)
+            .encodedQuery
+            .orEmpty()
+    }
+
+    // RFC 9449 section 10.1: a proof sent with a pushed request binds the code like dpop_jkt does
+    private fun HttpUrl.boundTo(
+        authRequest: AuthorizationRequest,
+        proofKey: String?,
+    ): HttpUrl {
+        if (proofKey == null) return this
+        val requested = authRequest.dPoPJWKThumbprintConfirmation?.value?.toString()
+        if (requested != null && requested != proofKey) invalidRequest("dpop_jkt does not match the key of the DPoP proof")
+        return newBuilder().setQueryParameter("dpop_jkt", proofKey).build()
     }
 
     private fun OAuth2HttpRequest.pushedRequestUri(): String? =
