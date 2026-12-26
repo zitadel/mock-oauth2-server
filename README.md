@@ -727,7 +727,7 @@ With `"dpop": true` (or `OAuth2Config(dpop = true)`) the server implements [RFC 
 - Introspection returns `token_type` `DPoP` and `cnf` for a bound token.
 - The discovery document lists `dpop_signing_alg_values_supported` (RSA and ECDSA algorithms; `EdDSA` is not supported).
 
-A proof is accepted up to 5 minutes after its `iat` (1 minute of clock skew into the future) and only once. Both are checked against the system clock, not a configured `systemTime`. With `"dpopRequireNonce": true` the token, userinfo and pushed authorization request endpoints answer `use_dpop_nonce` with a `DPoP-Nonce` header until the proof carries that nonce; a nonce is valid for 5 minutes.
+A proof is accepted up to 5 minutes after its `iat` (1 minute of clock skew into the future) and only once (the server remembers the last 10000 proofs). Both are checked against the system clock, not a configured `systemTime`. With `"dpopRequireNonce": true` the token, userinfo and pushed authorization request endpoints answer `use_dpop_nonce` with a `DPoP-Nonce` header until the proof carries that nonce; a nonce is valid for 5 minutes.
 
 ### Pushed authorization requests
 
@@ -910,7 +910,7 @@ The mock rejects invalid requests like a real authorization server, so your test
 | Authorize | request parameters, `redirect_uri` format, PKCE method, `resource` format, and the signature and claims of a `request` object from a client in `requestObjectKeys` | whether `client_id` and `redirect_uri` are registered, whether a `resource` exists |
 | Pushed authorization request | that the request identifies a client, that `client_id` matches it, and the same request validation as at authorize | client secrets, `client_assertion` signatures (unless `clientAssertionKeys` is set) |
 | Token | authorization codes, PKCE, refresh tokens, client authentication, `resource` format and that it was granted | client secrets, `client_assertion` signatures (unless `clientAssertionKeys` is set), the `assertion` and `subject_token` in the JWT Bearer and Token Exchange grants (except for ID-JAG when `identityAssertionGrant` is set), the username and password in the password grant |
-| UserInfo | the bearer token's signature, issuer and expiry | whether the access token was revoked |
+| UserInfo | the access token's signature, issuer and expiry, and the proof for a [DPoP](#dpop)-bound token | whether the access token was revoked |
 | Introspect | that the request is authenticated, and the token's signature, issuer and expiry | the client credentials, whether the access token was revoked |
 | Revoke | that the client is identified, and that a refresh token belongs to that client | client secrets, `client_assertion` signatures (unless `clientAssertionKeys` is set); access tokens stay valid until they expire |
 | Device authorization and verification | that the client is identified, no repeated parameters, the device and user codes, their expiry, the polling interval | client secrets, repeated attempts to guess a `user_code`, who approves |
