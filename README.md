@@ -739,15 +739,15 @@ With `authzen` set, the server answers [AuthZEN](https://openid.net/specs/author
   "authzen": {
     "rules": [
       {
+        "resource": { "type": "document", "id": "secret" },
+        "decision": false,
+        "responseContext": { "reason": "classified" }
+      },
+      {
         "subject": { "type": "user", "id": "alice" },
         "action": { "name": "can_read|can_list" },
         "resource": { "type": "document" },
         "decision": true
-      },
-      {
-        "resource": { "type": "document", "id": "secret" },
-        "decision": false,
-        "responseContext": { "reason": "classified" }
       }
     ],
     "defaultDecision": false
@@ -757,7 +757,7 @@ With `authzen` set, the server answers [AuthZEN](https://openid.net/specs/author
 
 The first matching rule decides, and `defaultDecision` (default `false`) applies when none does. A rule matches when everything it lists in `subject`, `action`, `resource` and `context` is present in the request, `properties` included. Text matches exactly, as `*` or as a regular expression, and other values must be equal. `responseContext` is returned as the decision's `context`.
 
-The rules are the same for every issuer. An invalid entry in `evaluations` is denied with the reason in `context.error`; a request that is invalid as a whole gets `400`. The endpoints require no authentication, and the search APIs are not implemented. Following the specification, the metadata of the issuer `default` is at `/.well-known/authzen-configuration/default`, not below `/default`.
+The rules are the same for every issuer. An object in `evaluations` with a missing or wrongly typed member is denied with the reason in `context.error`; a request that is invalid as a whole, or has an entry that is not an object, gets `400`. The endpoints require no authentication, and the search APIs are not implemented. Following the specification, the metadata of the issuer `default` is at `/.well-known/authzen-configuration/default`, not below `/default`.
 
 ### Server URL methods (Kotlin/Java API)
 
