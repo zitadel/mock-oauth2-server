@@ -220,7 +220,7 @@ class OAuth2HttpRequestHandler(
         if (config.authorizationResponseIssuer || config.clientIdMetadataDocument) Issuer(url.toIssuerUrl().toString()) else null
 
     private val clientRegistry = ClientRegistry(config)
-    private val clientAuthenticator = ClientAuthenticator(clientRegistry)
+    private val clientAuthenticator = ClientAuthenticator(clientRegistry, config.tokenProvider::now)
     private val clientRegistration =
         ClientRegistrationEndpoint(clientRegistry, refreshTokenManager) { config.tokenProvider.getAlgorithm() }
 

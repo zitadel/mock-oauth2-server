@@ -21,6 +21,7 @@ import no.nav.security.mock.oauth2.testutils.client
 import no.nav.security.mock.oauth2.testutils.get
 import no.nav.security.mock.oauth2.testutils.parse
 import no.nav.security.mock.oauth2.testutils.tokenRequest
+import no.nav.security.mock.oauth2.token.OAuth2TokenProvider
 import no.nav.security.mock.oauth2.withMockOAuth2Server
 import okhttp3.Credentials
 import okhttp3.Headers
@@ -251,6 +252,32 @@ class ClientRegistrationIntegrationTest {
     }
 
     @Test
+    fun `a client assertion should be judged on the clock of the token provider`() {
+        val then = Instant.parse("2020-01-01T00:00:00Z")
+        withMockOAuth2Server(OAuth2Config(dynamicClientRegistration = true, tokenProvider = OAuth2TokenProvider(systemTime = then))) {
+            val registration =
+                registered(
+                    "token_endpoint_auth_method" to "client_secret_jwt",
+                    "grant_types" to listOf("client_credentials"),
+                    "response_types" to emptyList<String>(),
+                )
+
+            fun tokenWith(
+                expiry: Instant,
+                notBefore: Instant? = null,
+            ) = client.tokenRequest(
+                tokenEndpointUrl("default"),
+                mapOf("grant_type" to "client_credentials", "client_id" to registration.id) +
+                    assertion(registration.id, JWSAlgorithm.HS256, MACSigner(registration.secret), expiry = expiry, notBefore = notBefore),
+            )
+
+            tokenWith(then.plusSeconds(60)).code shouldBe 200
+            tokenWith(then.minusSeconds(120)).code shouldBe 401
+            tokenWith(then.plusSeconds(600), notBefore = then.plusSeconds(300)).code shouldBe 401
+        }
+    }
+
+    @Test
     fun `a grant type that is not registered should be rejected`() {
         withMockOAuth2Server(config) {
             val registration = registered()
@@ -474,6 +501,8 @@ class ClientRegistrationIntegrationTest {
         algorithm: JWSAlgorithm,
         signer: JWSSigner,
         jwtId: String? = null,
+        expiry: Instant = Instant.now().plusSeconds(60),
+        notBefore: Instant? = null,
     ): Map<String, String> {
         val claims =
             JWTClaimsSet
@@ -482,7 +511,8 @@ class ClientRegistrationIntegrationTest {
                 .subject(clientId)
                 .jwtID(jwtId)
                 .audience(issuerUrl("default").toString())
-                .expirationTime(Date.from(Instant.now().plusSeconds(60)))
+                .expirationTime(Date.from(expiry))
+                .notBeforeTime(notBefore?.let(Date::from))
                 .build()
         val jwt = SignedJWT(JWSHeader.Builder(algorithm).build(), claims).apply { sign(signer) }
         return mapOf("client_assertion_type" to ClientAssertionType.JWT_BEARER, "client_assertion" to jwt.serialize())

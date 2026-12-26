@@ -34,8 +34,9 @@ private const val CLOCK_SKEW_SECONDS = 60L
  */
 internal class ClientAuthenticator(
     private val registry: ClientRegistry,
+    private val now: () -> Instant,
 ) {
-    private val usedIds = UsedJwtIds(Instant::now)
+    private val usedIds = UsedJwtIds(now)
 
     fun authenticate(
         request: OAuth2HttpRequest,
@@ -135,8 +136,12 @@ internal class ClientAuthenticator(
         val expiry = claims.expirationTime?.toInstant()
         if (claims.issuer != id || claims.subject != id) invalidClient("client_assertion iss and sub must be the client_id")
         if (claims.audience.size != 1 || claims.audience.first() !in audiences) invalidClient("invalid client_assertion audience")
-        if (expiry == null || expiry.isBefore(Instant.now().minusSeconds(CLOCK_SKEW_SECONDS))) {
+        val time = now()
+        if (expiry == null || expiry.isBefore(time.minusSeconds(CLOCK_SKEW_SECONDS))) {
             invalidClient("client_assertion is expired")
+        }
+        if (claims.notBeforeTime?.toInstant()?.isAfter(time.plusSeconds(CLOCK_SKEW_SECONDS)) == true) {
+            invalidClient("client_assertion is not valid yet")
         }
         val jwtId = claims.jwtid ?: return
         if (!usedIds.add(request.url.toIssuerUrl().toString(), id, jwtId, expiry)) invalidClient("client_assertion jti has already been used")
