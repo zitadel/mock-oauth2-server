@@ -254,7 +254,7 @@ val server = MockOAuth2Server(OAuth2Config(deviceAuthorizationGrant = true))
 
 This adds `POST /{issuerId}/device_authorization`, the verification page `/{issuerId}/device_verification` and the grant type `urn:ietf:params:oauth:grant-type:device_code` on the token endpoint, and announces `device_authorization_endpoint` and `grant_types_supported` in the discovery document.
 
-The token endpoint answers `authorization_pending` until the user decides, `slow_down` if a pending code is polled more often than every `devicePollingInterval` seconds (each time adding 5 seconds to that code's interval), `access_denied` if the user denied, and `expired_token` after `deviceCodeExpiry` seconds. Both durations are measured on the token provider's clock. A `device_code` can be redeemed once.
+The token endpoint answers `authorization_pending` until the user decides, `slow_down` if a pending code is polled more often than every `devicePollingInterval` seconds (each time adding 5 seconds to that code's interval), `access_denied` if the user denied, and `expired_token` after `deviceCodeExpiry` seconds. Both durations are measured on the token provider's clock, except that the polling interval is measured in real time while that clock stands still (a fixed `systemTime`). A `device_code` can be redeemed once.
 
 A test can act as the user by posting the form on the verification page:
 
