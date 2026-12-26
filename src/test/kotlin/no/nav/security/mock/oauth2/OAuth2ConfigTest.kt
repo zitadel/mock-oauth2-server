@@ -164,6 +164,17 @@ internal class OAuth2ConfigTest {
     }
 
     @Test
+    fun `the device authorization grant should be configurable from json and disabled by default`() {
+        OAuth2Config.fromJson("{}").deviceAuthorizationGrant shouldBe false
+        val config = OAuth2Config.fromJson("""{"deviceAuthorizationGrant": true, "deviceCodeExpiry": 30, "devicePollingInterval": 0}""")
+        config.deviceAuthorizationGrant shouldBe true
+        config.deviceCodeExpiry shouldBe 30
+        config.devicePollingInterval shouldBe 0
+        shouldThrow<IllegalArgumentException> { OAuth2Config(deviceCodeExpiry = 0) }
+        shouldThrow<IllegalArgumentException> { OAuth2Config(devicePollingInterval = -1) }
+    }
+
+    @Test
     fun `create full config from json with multiple tokenCallbacks`() {
         val config = OAuth2Config.fromJson(configJson)
         config.interactiveLogin shouldBe true

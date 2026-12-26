@@ -13,6 +13,7 @@ import com.nimbusds.oauth2.sdk.auth.Secret
 import com.nimbusds.oauth2.sdk.id.ClientID
 import io.github.oshai.kotlinlogging.KotlinLogging
 import no.nav.security.mock.oauth2.extensions.toAuthorizationEndpointUrl
+import no.nav.security.mock.oauth2.extensions.toDeviceAuthorizationEndpointUrl
 import no.nav.security.mock.oauth2.extensions.toEndSessionEndpointUrl
 import no.nav.security.mock.oauth2.extensions.toJwksUrl
 import no.nav.security.mock.oauth2.extensions.toOAuth2AuthorizationServerMetadataUrl
@@ -227,6 +228,16 @@ open class MockOAuth2Server(
      * @param issuerId The path or identifier for the issuer.
      */
     fun userInfoUrl(issuerId: String): HttpUrl = url(issuerId).toUserInfoUrl()
+
+    /**
+     * Returns the authorization server's `device_authorization_endpoint` for the given [issuerId].
+     * The endpoint only exists when [OAuth2Config.deviceAuthorizationGrant] is enabled.
+     *
+     * E.g. `http://localhost:8080/some-issuer/device_authorization`.
+     *
+     * @param issuerId The path or identifier for the issuer.
+     */
+    fun deviceAuthorizationEndpointUrl(issuerId: String): HttpUrl = url(issuerId).toDeviceAuthorizationEndpointUrl()
 
     /**
      * Returns the base URL for this server.

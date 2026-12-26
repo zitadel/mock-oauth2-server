@@ -6,6 +6,7 @@ import com.nimbusds.oauth2.sdk.GeneralException
 import com.nimbusds.oauth2.sdk.GrantType
 import com.nimbusds.oauth2.sdk.GrantType.AUTHORIZATION_CODE
 import com.nimbusds.oauth2.sdk.GrantType.CLIENT_CREDENTIALS
+import com.nimbusds.oauth2.sdk.GrantType.DEVICE_CODE
 import com.nimbusds.oauth2.sdk.GrantType.JWT_BEARER
 import com.nimbusds.oauth2.sdk.GrantType.PASSWORD
 import com.nimbusds.oauth2.sdk.GrantType.REFRESH_TOKEN
@@ -35,6 +36,7 @@ import no.nav.security.mock.oauth2.client.toRegistrationEndpointUrl
 import no.nav.security.mock.oauth2.clientauth.CLIENT_ASSERTION_SIGNING_ALGORITHMS
 import no.nav.security.mock.oauth2.clientauth.ClientAssertionValidator
 import no.nav.security.mock.oauth2.debugger.DebuggerRequestHandler
+import no.nav.security.mock.oauth2.device.deviceAuthorization
 import no.nav.security.mock.oauth2.dpop.DPOP
 import no.nav.security.mock.oauth2.dpop.DPoP
 import no.nav.security.mock.oauth2.dpop.DPoPException
@@ -57,11 +59,14 @@ import no.nav.security.mock.oauth2.extensions.requireSupportedCodeChallengeMetho
 import no.nav.security.mock.oauth2.extensions.requireSupportedResponseMode
 import no.nav.security.mock.oauth2.extensions.requireSupportedResponseType
 import no.nav.security.mock.oauth2.extensions.toAuthorizationEndpointUrl
+import no.nav.security.mock.oauth2.extensions.toDeviceAuthorizationEndpointUrl
 import no.nav.security.mock.oauth2.extensions.toIssuerUrl
 import no.nav.security.mock.oauth2.extensions.toPushedAuthorizationRequestUrl
 import no.nav.security.mock.oauth2.extensions.urlDecode
 import no.nav.security.mock.oauth2.grant.AuthorizationCodeHandler
 import no.nav.security.mock.oauth2.grant.ClientCredentialsGrantHandler
+import no.nav.security.mock.oauth2.grant.DeviceAuthorizationManager
+import no.nav.security.mock.oauth2.grant.DeviceCodeGrantHandler
 import no.nav.security.mock.oauth2.grant.GrantHandler
 import no.nav.security.mock.oauth2.grant.ID_JAG_GRANT_PROFILE
 import no.nav.security.mock.oauth2.grant.ID_JAG_TOKEN_TYPE
@@ -97,7 +102,7 @@ import java.util.concurrent.LinkedBlockingQueue
 
 private val log = KotlinLogging.logger {}
 
-private val grantsThatTakeEnqueuedCallbackAfterValidation = setOf(AUTHORIZATION_CODE, REFRESH_TOKEN)
+private val grantsThatTakeEnqueuedCallbackAfterValidation = setOf(AUTHORIZATION_CODE, REFRESH_TOKEN, DEVICE_CODE)
 
 private val SHA256_THUMBPRINT = Regex("[A-Za-z0-9_-]{43}")
 private val clientAuthenticationParameters = listOf("client_secret", "client_assertion", "client_assertion_type")
@@ -176,6 +181,20 @@ class OAuth2HttpRequestHandler(
 
     private val identityAssertionGrant = config.identityAssertionGrant?.let { IdentityAssertionGrant(it, config.tokenProvider) }
 
+    private val deviceAuthorizationManager =
+        DeviceAuthorizationManager(
+            lifetime = Duration.ofSeconds(config.deviceCodeExpiry),
+            pollingInterval = Duration.ofSeconds(config.devicePollingInterval),
+            now = config.tokenProvider::now,
+        )
+
+    private val deviceCodeGrantHandlers: Map<GrantType, GrantHandler> =
+        if (config.deviceAuthorizationGrant) {
+            mapOf(DEVICE_CODE to DeviceCodeGrantHandler(config.tokenProvider, refreshTokenManager, deviceAuthorizationManager, ::pollTokenCallback, dpop))
+        } else {
+            emptyMap()
+        }
+
     private val grantHandlers: Map<GrantType, GrantHandler> =
         mapOf(
             AUTHORIZATION_CODE to
@@ -193,7 +212,7 @@ class OAuth2HttpRequestHandler(
             REFRESH_TOKEN to
                 RefreshTokenGrantHandler(config.tokenProvider, refreshTokenManager, config.rotateRefreshToken, dpop, ::pollTokenCallback),
             PASSWORD to PasswordGrantHandler(config.tokenProvider),
-        )
+        ) + deviceCodeGrantHandlers
 
     // RFC 9207 iss, which clients identified by a metadata document URL must get
     private fun OAuth2HttpRequest.issuer(): Issuer? =
@@ -314,6 +333,12 @@ class OAuth2HttpRequestHandler(
             authorization()
             token()
             pushedAuthorizationRequest()
+            if (config.deviceAuthorizationGrant) {
+                deviceAuthorization(config, deviceAuthorizationManager) {
+                    it.authenticateClient()
+                    it.identifiedClientIdOrFail()
+                }
+            }
             endSession()
             revocation(refreshTokenManager)
             userInfo(config.tokenProvider, dpop)
@@ -351,7 +376,8 @@ class OAuth2HttpRequestHandler(
                             requestObjectVerifier?.let { RequestObjectVerifier.SIGNING_ALGORITHMS.map { algorithm -> algorithm.name } },
                     ).withClientMetadata(it)
                     .withPrivateKeyJwt()
-                    .withIdentityAssertionGrant(),
+                    .withIdentityAssertionGrant()
+                    .withDeviceAuthorization(it),
             )
         }
 
@@ -370,6 +396,17 @@ class OAuth2HttpRequestHandler(
             clientIdMetadataDocumentSupported = true.takeIf { config.clientIdMetadataDocument },
             authorizationResponseIssParameterSupported =
                 true.takeIf { config.authorizationResponseIssuer || config.clientIdMetadataDocument },
+        )
+    }
+
+    private fun WellKnown.withDeviceAuthorization(request: OAuth2HttpRequest): WellKnown {
+        if (!config.deviceAuthorizationGrant) return this
+        return copy(
+            deviceAuthorizationEndpoint =
+                request.url
+                    .toDeviceAuthorizationEndpointUrl()
+                    .toString(),
+            grantTypesSupported = grantHandlers.keys.map(GrantType::getValue).sorted(),
         )
     }
 

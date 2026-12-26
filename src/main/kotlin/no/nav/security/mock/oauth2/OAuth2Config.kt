@@ -66,6 +66,9 @@ data class OAuth2Config
         val clientAssertionKeys: Map<String, JWKSet>? = null,
         /** When set, ID-JAGs are issued through Token Exchange and redeemed through the JWT Bearer grant. */
         val identityAssertionGrant: IdentityAssertionGrantConfig? = null,
+        val deviceAuthorizationGrant: Boolean = false,
+        val deviceCodeExpiry: Long = DEFAULT_DEVICE_CODE_EXPIRY,
+        val devicePollingInterval: Long = DEFAULT_DEVICE_POLLING_INTERVAL,
     ) {
         init {
             require(refreshTokenExpiry >= 0) { "refreshTokenExpiry must be 0 (no expiry) or a number of seconds, was $refreshTokenExpiry" }
@@ -80,6 +83,8 @@ data class OAuth2Config
             clientAssertionKeys?.forEach { (clientId, jwkSet) ->
                 require(jwkSet.keys.isNotEmpty()) { "clientAssertionKeys must have at least one key for each client, '$clientId' has none" }
             }
+            require(deviceCodeExpiry > 0) { "deviceCodeExpiry must be a positive number of seconds, was $deviceCodeExpiry" }
+            require(devicePollingInterval >= 0) { "devicePollingInterval must be 0 (no slow_down) or a number of seconds, was $devicePollingInterval" }
         }
 
         internal class OAuth2TokenProviderDeserializer : ValueDeserializer<OAuth2TokenProvider>() {
@@ -177,6 +182,8 @@ data class OAuth2Config
             const val DEFAULT_REFRESH_TOKEN_LIMIT: Int = 10_000
             const val DEFAULT_AUTHORIZATION_CODE_LIMIT: Int = 10_000
             const val DEFAULT_PUSHED_AUTHORIZATION_REQUEST_EXPIRY: Long = 600
+            const val DEFAULT_DEVICE_CODE_EXPIRY: Long = 10 * 60
+            const val DEFAULT_DEVICE_POLLING_INTERVAL: Long = 5
 
             fun fromJson(json: String): OAuth2Config = jacksonObjectMapper().readValue(json)
         }
